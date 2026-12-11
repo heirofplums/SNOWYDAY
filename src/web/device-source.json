@@ -1,0 +1,31 @@
+{
+  "source": "firmware\\analysis\\echo-nano-manual.pdf",
+  "sha256": "9fcb6f68e95e092200cbcbb9990e5cc80182d1d2d1c111965a1afc6745a16b1b",
+  "page": 2,
+  "views": {
+    "buttons": {
+      "sourceBounds": [
+        32.95576758,
+        74.504684147,
+        48.989917752,
+        170.358073649
+      ],
+      "sourcePathCount": 419,
+      "width": 95.853389502,
+      "height": 16.034150171999997,
+      "pathsSha256": "2017265d06e9e00e877a06a47a6210f05005caff77caf1396998f3ec0630d2b6"
+    },
+    "screen": {
+      "sourceBounds": [
+        84.53892047400001,
+        74.504684147,
+        110.81937620400001,
+        170.358073649
+      ],
+      "sourcePathCount": 597,
+      "width": 95.853389502,
+      "height": 26.28045573,
+      "pathsSha256": "c97da6fc9010006c1fc1af22df6c1a87821c396085abfd6804dd2ae728e55d9f"
+    }
+  }
+}

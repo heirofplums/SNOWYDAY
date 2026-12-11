@@ -1,0 +1,18 @@
+SNOWYDAY third-party notices
+
+Python 3.13: Python Software Foundation License. The complete license is
+included in the executable payload at python/LICENSE.txt.
+
+Capstone 5.0.9, Keystone 0.9.2 and Unicorn 2.1.4 are included with their
+installed distribution metadata and license files under
+firmware/analysis/python-deps. They are used by the firmware build and
+verification worker. Review their redistribution/source obligations before
+publishing a release.
+
+The low-level firmware adapter reuses the local nanitecfw-main tools and test
+harness. Its original license, where present, is preserved in the payload.
+The official FiiO firmware image is included for this user's local firmware
+customization; this package has not been prepared as a public firmware mirror.
+
+Electron and Chromium are bundled. See electron/LICENSE and
+electron/LICENSES.chromium.html in the extracted application package.
