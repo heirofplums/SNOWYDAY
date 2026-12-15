@@ -337,14 +337,25 @@ select::picker(select)::-webkit-scrollbar-button { display: none; height: 0; }
 .frame-history{display:flex;gap:6px;margin-inline-start:auto}
 .frame-history .frame-icon{width:40px;height:40px;padding:0;display:grid;place-items:center}
 .frame-icon svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round}
-.asset-tile[draggable=true]{position:relative;cursor:grab}
-.asset-tile.frame-dragging{opacity:.78;cursor:grabbing}
-.asset-tile.drop-before::before,.asset-tile.drop-after::after{
-  content:"";position:absolute;top:0;bottom:0;width:2px;border-radius:1px;
+.frame-grid.reorderable .asset-tile{position:relative;cursor:grab;touch-action:none}
+.frame-grid.reordering,.frame-grid.reordering *{cursor:grabbing!important}
+.asset-tile.frame-dragging{opacity:.45}
+.frame-drag-preview {
+  position:fixed;z-index:10;pointer-events:none;opacity:.93;
+  border-color:var(--accent);box-shadow:0 8px 20px #0008;
+}
+.frame-drag-preview canvas{height:40px}
+.frame-drag-preview[data-count]::after{
+  content:attr(data-count);position:absolute;top:-6px;right:-6px;
+  padding:3px 6px;border-radius:4px;background:var(--accent);color:#151515;font:11px var(--mono)
+}
+.frame-card:has(.drop-before),.frame-card:has(.drop-after){position:relative}
+.frame-card:has(.drop-before)::before,.frame-card:has(.drop-after)::after{
+  content:"";position:absolute;z-index:11;top:0;bottom:0;width:2px;border-radius:1px;
   background:var(--accent);pointer-events:none;
 }
-.asset-tile.drop-before::before{left:1px}
-.asset-tile.drop-after::after{right:1px}
+.frame-card:has(.drop-before)::before{left:-5px}
+.frame-card:has(.drop-after)::after{right:-5px}
 
 dialog.artwork-editor {
   height: 90vh;
@@ -430,3 +441,13 @@ dialog.artwork-editor:focus,
 #frame-progress progress { grid-column: 1; width: 100%; height: 5px; accent-color: var(--accent); }
 #cancel-import { grid-column: 2; grid-row: 1 / 3; }
 .modal-body:has(.frame-grid) .file-actions { flex-wrap: wrap; }
+
+
+.menu-feature:has(input:disabled) {
+ color: #909090; border-color: #353535; background: transparent; cursor: not-allowed;
+}
+.menu-feature input:disabled { opacity: .48; cursor: not-allowed; }
+#function-workspace:has([data-function-detail="uac"]) { overflow-y: auto; justify-content: safe center; }
+#function-list:has([data-function-detail="uac"]) .function-item {
+ min-height: clamp(94px, 14vh, 140px); padding: clamp(12px, 2vh, 22px);
+}

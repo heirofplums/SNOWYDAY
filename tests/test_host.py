@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[1] / 'src'))
+sys.path.insert(0,str(Path(__file__).resolve().parents[1] / "src"))
 import firmware
 import server
 
@@ -104,6 +104,29 @@ class ProjectValidation(unittest.TestCase):
         for old, new in zip(firmware.asset_table(stock)[:240],firmware.asset_table(image)[:240]):
             self.assertEqual(firmware.pixels(stock,old),firmware.pixels(image,new))
 
+    def test_long_intro_automatically_streams_and_keeps_shutdown_embedded(self):
+        import external_boot
+        import struct
+        self.project['intro']={'replace':False,'skip':False,
+            'frames':[format(i,'04096b') for i in range(512)]}
+        self.project['animationFps']={'boot':30}
+        self.project['shutdownFrames']=['0'*4096,'1'*4096]
+        p=firmware.validate_project(self.project)
+        _,image,changes,_,_=firmware.compose(p)
+        self.assertTrue(firmware.streams_boot(changes))
+        base=next(s['offset'] for s in image.sections if s['name']=='images')
+        self.assertEqual(struct.unpack_from('<I',image.d,base+16)[0],242)
+        with tempfile.TemporaryDirectory() as tmp:
+            animation=Path(tmp)/external_boot.NAME
+            meta=external_boot.write_animation(p,animation)
+            self.assertEqual(meta['frames'],36+512)
+            self.assertEqual(struct.unpack_from('<4sIIBB',animation.read_bytes()),(b'SDB1',548,33,0,0))
+
+    def test_duplicate_frames_still_fit_in_a_single_image(self):
+        self.project['intro']={'replace':True,'frames':['01'*2048]*6702}
+        _,_,changes,_,_=firmware.compose(self.project)
+        self.assertFalse(firmware.streams_boot(changes))
+
     def test_menu_icons_update_active_submenu_panels_without_changing_frames(self):
         bits=''.join('0' if x==y or x==19-y else '1' for y in range(16) for x in range(20))
         self.project['assets']={str(i):bits for i in range(240,245)}
@@ -136,6 +159,7 @@ class ProjectValidation(unittest.TestCase):
     def test_all_control_environments_validate_and_round_trip(self):
         config={'menus':[{'enabled':True,'features':[True]*n} for n in (2,8,8,6,9)],'bindings':copy.deepcopy(firmware.DEFAULT_BINDINGS)}
         self.project['configuration']=config
+        config['menus'][4]['features'][2]=self.project['uacInSettings']
         config['bindings']['knob']['scroll']['clockwise']='NEXT ITEM'
         config['bindings']['rocker']['confirm']['up_press']='NEXT OPTION'
         self.assertEqual(firmware.validate_project(self.project)['configuration'],config)
@@ -162,6 +186,31 @@ class ProjectValidation(unittest.TestCase):
 
 
 class UploadValidation(unittest.TestCase):
+    def test_paired_upload_rejects_a_changed_animation_and_copies_both_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            job='long-intro'
+            folder=root/job
+            folder.mkdir()
+            target=root/'simulated-volume'
+            target.mkdir()
+            image=bytes(firmware.stock_image().d)
+            animation=b'SDB1'+bytes(1020)
+            digest=lambda data:hashlib.sha256(data).hexdigest()
+            info=dict(sha256=digest(image),projectHash=firmware.project_hash(firmware.DEFAULT),
+                      externalBoot=dict(sha256=digest(animation)))
+            (folder/'NANOV300.IMG').write_bytes(image)
+            (folder/'SNOWBOOT.BIN').write_bytes(animation+b'x')
+            volume=dict(id='fixture',drive=str(target),free=100000000)
+            with patch.object(server,'OUTPUT',root),patch.dict(server.JOBS,{job:dict(status='ready',manifest=info)}),patch.object(server,'usb_volumes',return_value=[volume]):
+                with self.assertRaisesRegex(ValueError,'Animation changed'):
+                    server.upload(job,'fixture',True,firmware.DEFAULT)
+                self.assertFalse(list(target.iterdir()))
+                (folder/'SNOWBOOT.BIN').write_bytes(animation)
+                server.upload(job,'fixture',True,firmware.DEFAULT)
+            self.assertEqual((target/'SNOWBOOT.BIN').read_bytes(),animation)
+            self.assertEqual((target/'NANOV300.IMG').read_bytes(),image)
+
     def test_scan_prefers_named_internal_volume_by_capacity(self):
         def disk(drive, size, model, label='', pnp=''):
             return dict(drive=drive, size=str(size*1024**2), free='512', model=model, label=label, pnp=pnp)
@@ -190,19 +239,19 @@ class UploadValidation(unittest.TestCase):
     def test_copy_readback_and_backup_in_temporary_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);target=root/'device';backup=root/'backup';target.mkdir();backup.mkdir()
-            (target/'NANOV200.IMG').write_bytes(b'previous')
+            (target/'NANOV300.IMG').write_bytes(b'previous')
             blob=b'validated new image';digest=hashlib.sha256(blob).hexdigest()
             server.copy_verified(blob,target,backup,digest,'test')
-            self.assertEqual((target/'NANOV200.IMG').read_bytes(),blob)
+            self.assertEqual((target/'NANOV300.IMG').read_bytes(),blob)
             self.assertEqual(next(backup.glob('*.IMG')).read_bytes(),b'previous')
             self.assertEqual(list(target.glob('*.tmp')),[])
 
     def test_failed_readback_preserves_existing_image(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp);(root/'NANOV200.IMG').write_bytes(b'previous')
+            root=Path(tmp);(root/'NANOV300.IMG').write_bytes(b'previous')
             with self.assertRaisesRegex(ValueError,'readback'):
                 server.copy_verified(b'corrupt',root,root,'invalid hash','test')
-            self.assertEqual((root/'NANOV200.IMG').read_bytes(),b'previous')
+            self.assertEqual((root/'NANOV300.IMG').read_bytes(),b'previous')
             self.assertEqual(list(root.glob('*.tmp')),[])
 
     def test_staging_collision_never_removes_preexisting_file(self):

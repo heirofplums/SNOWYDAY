@@ -13,23 +13,23 @@ REPO = Path(os.environ.get('SNOWYDAY_FIRMWARE_TOOLS') or ROOT / 'nanitecfw-main'
 sys.path[:0] = [str(REPO / 'tools'), str(ROOT / 'firmware/analysis/python-deps')]
 from rknano_fw import Image
 
-STOCK = Path(os.environ.get('SNOWYDAY_STOCK_IMAGE') or ROOT / 'firmware/stock/NANOV200.IMG')
-STOCK_HASH = 'e60ddde7ceae9c83f95db7710f4633a31cf72295d4821128274718dec16ff993'
+STOCK = Path(os.environ.get('SNOWYDAY_V3_IMAGE') or os.environ.get('SNOWYDAY_STOCK_IMAGE') or ROOT / 'firmware/ECHO NANO V3.0.0/NANOV300.IMG')
+STOCK_HASH = '5970e2653fc098c6e85601f1a5701140fe9c23c2e58a2d022af749c86e342780'
 DEFAULT = {
     'schema': 1, 'name': 'MY ECHO NANO', 'accent': '#dedede',
     'features': {'controls': True, 'memory': True, 'hideFavorites': True,
                  'volumeDirection': True, 'shortLabel': True},
-    'assets': {},
+    'assets': {}, 'uacInSettings': False,
 }
 
 
-DEFAULT_BINDINGS = {'select': {'menu': {'press': 'SELECT', 'double': 'NONE', 'hold': 'BACK'}, 'playback': {'press': 'PLAY / PAUSE', 'double': 'REPEAT MODE', 'hold': 'BACK'}, 'scroll': {'press': 'SELECT', 'double': 'NONE', 'hold': 'BACK'}, 'confirm': {'press': 'CONFIRM', 'double': 'NONE', 'hold': 'BACK'}}, 'knob': {'menu': {'counterclockwise': 'DEFAULT', 'clockwise': 'DEFAULT'}, 'playback': {'counterclockwise': 'PREVIOUS TRACK', 'clockwise': 'NEXT TRACK'}, 'scroll': {'counterclockwise': 'DEFAULT', 'clockwise': 'DEFAULT'}, 'confirm': {'counterclockwise': 'DEFAULT', 'clockwise': 'DEFAULT'}}, 'rocker': {'menu': {'up_press': 'DEFAULT', 'up_double': 'NONE', 'up_hold': 'DEFAULT', 'down_press': 'DEFAULT', 'down_double': 'NONE', 'down_hold': 'DEFAULT'}, 'playback': {'up_press': 'VOLUME +', 'up_double': 'NONE', 'up_hold': 'VOLUME +', 'down_press': 'VOLUME −', 'down_double': 'NONE', 'down_hold': 'VOLUME −'}, 'scroll': {'up_press': 'DEFAULT', 'up_double': 'NONE', 'up_hold': 'DEFAULT', 'down_press': 'DEFAULT', 'down_double': 'NONE', 'down_hold': 'DEFAULT'}, 'confirm': {'up_press': 'DEFAULT', 'up_double': 'NONE', 'up_hold': 'DEFAULT', 'down_press': 'DEFAULT', 'down_double': 'NONE', 'down_hold': 'DEFAULT'}}}
+DEFAULT_BINDINGS = {'select': {'menu': {'press': 'SELECT', 'double': 'NONE', 'hold': 'BACK'}, 'playback': {'press': 'PLAY / PAUSE', 'double': 'REPEAT MODE', 'hold': 'BACK'}, 'scroll': {'press': 'SELECT', 'double': 'NONE', 'hold': 'BACK'}, 'confirm': {'press': 'CONFIRM', 'double': 'NONE', 'hold': 'BACK'}}, 'knob': {'menu': {'counterclockwise': 'DEFAULT', 'clockwise': 'DEFAULT'}, 'playback': {'counterclockwise': 'PREVIOUS TRACK', 'clockwise': 'NEXT TRACK'}, 'scroll': {'counterclockwise': 'DEFAULT', 'clockwise': 'DEFAULT'}, 'confirm': {'counterclockwise': 'DEFAULT', 'clockwise': 'DEFAULT'}}, 'rocker': {'menu': {'up_press': 'DEFAULT', 'up_double': 'NONE', 'up_hold': 'DEFAULT', 'down_press': 'DEFAULT', 'down_double': 'NONE', 'down_hold': 'DEFAULT'}, 'playback': {'up_press': 'VOLUME +', 'up_double': 'NONE', 'up_hold': 'VOLUME +', 'down_press': 'VOLUME −', 'down_double': 'ADD TO FAVORITE', 'down_hold': 'VOLUME −'}, 'scroll': {'up_press': 'DEFAULT', 'up_double': 'NONE', 'up_hold': 'DEFAULT', 'down_press': 'DEFAULT', 'down_double': 'NONE', 'down_hold': 'DEFAULT'}, 'confirm': {'up_press': 'DEFAULT', 'up_double': 'NONE', 'up_hold': 'DEFAULT', 'down_press': 'DEFAULT', 'down_double': 'NONE', 'down_hold': 'DEFAULT'}}}
 BEHAVIOR_OPTIONS = {'INCREASE', 'NONE', 'SELECT', 'DECREASE', 'PLAY / PAUSE', 'DEFAULT', 'NEXT ITEM', 'CONFIRM', 'BACK', 'PREVIOUS TRACK', 'NEXT TRACK', 'PREVIOUS OPTION', 'VOLUME −', 'VOLUME +', 'PREVIOUS ITEM', 'REPEAT MODE', 'NEXT OPTION'}
 
 def stock_image():
     blob = STOCK.read_bytes()
     if hashlib.sha256(blob).hexdigest() != STOCK_HASH:
-        raise ValueError('The official V2.00 source does not match the verified image.')
+        raise ValueError('The official V3.0.0 source does not match the verified image.')
     return Image(blob)
 
 
@@ -57,7 +57,7 @@ def asset_table(image):
     # in each eight-row page, least significant bit at the top. Set bit = lit.
     names = ['File Browser', 'Media Library', 'Music Playback', 'Music Settings', 'System Settings']
     from configuration import ICON_ADDRESSES
-    pointers = struct.unpack_from('<5I', image.d, image.region(0, 0x03004124)[0])
+    pointers = struct.unpack_from('<5I', image.d, image.region(0, 0x03004164)[0])
     if any(pointer not in ICON_ADDRESSES for pointer in pointers):
         raise ValueError('Unknown main-menu icon table')
     for i, (address, name) in enumerate(zip(ICON_ADDRESSES, names)):
@@ -97,18 +97,28 @@ def validate_project(value):
     if any(type(v) is not bool for v in features.values()):
         raise ValueError('Function options must be on or off')
     if not features['controls'] and any(features[k] for k in ('memory', 'hideFavorites', 'volumeDirection')):
-        raise ValueError('Menu memory, Favorites removal and knob correction require the C2.09 controls base.')
+        raise ValueError('Menu memory, Favorites removal and knob correction require the Custom control layout.')
     assets = value.get('assets', {})
     if not isinstance(assets, dict) or len(assets) > 245:
         raise ValueError('Invalid artwork collection')
     rows = asset_table(stock_image())
+    assets = dict(assets)
     for key, data in assets.items():
         if not isinstance(key, str) or not key.isdigit() or str(int(key)) != key or not 0 <= int(key) < len(rows):
             raise ValueError('Unknown bitmap ID')
         row = rows[int(key)]
+        # Two ten-pixel artwork slots grew by one row at either edge.
+        if (key in ('16','134') and isinstance(data,str) and len(data)==100
+                and 'uacInSettings' not in value and (row['width'],row['height'])==(10,12)):
+            assets[key] = data = '1'*10 + data + '1'*10
         if not isinstance(data, str) or len(data) != row['width']*row['height'] or set(data)-{'0','1'}:
             raise ValueError(f'Bitmap {key} must keep its original pixel dimensions.')
     result=dict(schema=1, name=name.strip(), accent='#dedede', features=dict(features), assets=dict(assets))
+    if value.get('firmwareBase','v3') not in ('v2','v3'):
+        raise ValueError('Unknown project format')
+    if type(value.get('uacInSettings', False)) is not bool:
+        raise ValueError('UAC charging location must be on or off')
+    result['uacInSettings'] = value.get('uacInSettings', False)
     rates=value.get('animationFps',{})
     if not isinstance(rates,dict) or set(rates)-{'boot','shutdown'} or any(
         type(rate) not in (int,float) or not 1<=rate<=60 for rate in rates.values()
@@ -161,6 +171,13 @@ def validate_project(value):
         for menu,count in zip(menus,(2,8,8,6,9)):
             if not isinstance(menu,dict) or set(menu)!={'enabled','features'} or type(menu['enabled']) is not bool or not isinstance(menu['features'],list) or len(menu['features'])!=count or any(type(v) is not bool for v in menu['features']):raise ValueError('Invalid menu selection')
         config=json.loads(json.dumps(config))
+        system = config['menus'][4]
+        # Keep the historic checkbox index stable in saved projects.
+        if 'uacInSettings' not in value and value.get('firmwareBase') != 'v3':
+            result['uacInSettings'] = system['enabled'] and system['features'][2]
+        if result['uacInSettings']:
+            system['enabled'] = True
+        system['features'][2] = result['uacInSettings']
         bindings=config['bindings']
         if isinstance(bindings,dict) and set(bindings)=={'menu','playback'}:
             old=bindings;bindings=json.loads(json.dumps(DEFAULT_BINDINGS))
@@ -169,7 +186,11 @@ def validate_project(value):
         for control,environments in bindings.items():
             if not isinstance(environments,dict) or set(environments)!=set(DEFAULT_BINDINGS[control]):raise ValueError('Invalid environments')
             for name,env in environments.items():
-                if not isinstance(env,dict) or set(env)!=set(DEFAULT_BINDINGS[control][name]) or any(not isinstance(v,str) or v not in BEHAVIOR_OPTIONS for v in env.values()):raise ValueError('Invalid gesture assignments')
+                if not isinstance(env,dict) or set(env)!=set(DEFAULT_BINDINGS[control][name]):
+                    raise ValueError('Invalid gesture assignments')
+                options = BEHAVIOR_OPTIONS | {'ADD TO FAVORITE'} if name == 'playback' else BEHAVIOR_OPTIONS
+                if any(not isinstance(v,str) or v not in options for v in env.values()):
+                    raise ValueError('Invalid gesture assignments')
         result['configuration']=json.loads(json.dumps(config))
     return result
 
@@ -212,38 +233,32 @@ def compiled_assets(project, stock):
     return result
 
 
+def streams_boot(changes):
+    return any(change['kind'] == 'external_boot_reader' for change in changes)
+
+
 def compose(project):
-    """Return candidate plus the exact allowed mutation ranges, before header finalization."""
-    project = validate_project(project)
-    config=project.get('configuration')
-    stock = stock_image()
-    features = project['features']
-    changes = []
-    if features['controls']:
-        from build_controls_v8 import build
-        _, image, changes, callers, preprocess = build(STOCK)
-        for change in changes:
-            kind = change['kind']
-            restore = (
-                (not features['memory'] and kind in ('main_menu_restore', 'main_menu_save')) or
-                (not features['hideFavorites'] and (kind.startswith('library_') or kind == 'remove_library_favorites')) or
-                (not features['volumeDirection'] and kind.startswith('volume_limit_knob_'))
-            )
-            if restore:
-                off, n = change['offset'], change['length']
-                image.d[off:off+n] = stock.d[off:off+n]
-    else:
-        image = Image(stock.d)
-        callers, preprocess = [], []
+    """Compile the entire project against one verified V3 image."""
+    import uac_v3
     from configuration import apply_menus, apply_library, apply_browser
-    from control_configuration import apply_controls
+    from control_configuration import apply_controls, install_controls
+    project = validate_project(project)
+    features = project['features']
+    stock, image, changes = uac_v3.compose(project)
+    callers, preprocess = [], []
+    if 'configuration' not in project:
+        project['configuration'] = dict(order=list(range(5)), bindings=DEFAULT_BINDINGS,
+            menus=[dict(enabled=True, features=[True]*n) for n in (2,8,8,6,9)])
+    project['configuration']['menus'][4]['features'][2] = project['uacInSettings']
+    if features['controls']:
+        callers, preprocess = install_controls(stock, image, project, changes)
     apply_menus(stock, image, project, changes)
     apply_library(stock, image, project, changes)
     apply_browser(stock, image, project, changes)
     apply_controls(stock, image, project, changes, callers)
     if features['shortLabel']:
         found = []
-        for sid in range(431):
+        for sid in range(430):
             off = image.lang_text(2, sid)
             text = bytes(image.d[off:off+200]).decode('utf-16-le').split('\0')[0]
             if text == 'Screen Always On':
@@ -261,9 +276,20 @@ def compose(project):
                          for page in range(2) for x in range(20))
         image.d[row['offset']:row['offset']+row['size']] = data
         changes.append(dict(kind='bitmap', asset=int(key), offset=row['offset'], length=row['size']))
-    from boot import apply_intro
-    apply_intro(image, rows, project.get('intro',{}), changes, project.get('shutdownFrames',[]),
-                project.get('animationFps',{}))
+    from boot import apply_intro, AnimationCapacityError
+    def animations(selected):
+        apply_intro(image, rows, selected.get('intro',{}), changes, selected.get('shutdownFrames',[]),
+                    selected.get('animationFps',{}))
+    try:
+        animations(project)
+    except AnimationCapacityError:
+        # The packer checks the complete directory before modifying the image.
+        # Keep shutdown embedded and stream only the oversized boot timeline.
+        if not project.get('intro',{}).get('frames'):
+            raise
+        import external_boot
+        animations(external_boot.effective_project(project))
+        external_boot.install(image, changes)
     return stock, image, changes, callers, preprocess
 
 

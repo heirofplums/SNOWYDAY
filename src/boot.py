@@ -3,6 +3,10 @@ import struct
 from configuration import assemble
 
 
+class AnimationCapacityError(ValueError):
+    """The packed image section is too small. No image bytes have been written."""
+
+
 def pack_mono_frame(bits):
     # Four vertical page bytes per column, least significant bit at the top.
     rows=bits.encode('ascii').translate(bytes.maketrans(b'01', b'\x01\x00'))
@@ -30,12 +34,12 @@ def install_mono_renderer(image, changes):
         movgt r5,r9
         mul r8,r4,r5
         lsl.w r8,r8,#1
-        ldr r0,=0x0300c34c
+        ldr r0,=0x0300c490
         ldr r0,[r0]
         add r0,r6
         add r1,sp,#8
         mov r2,r8
-        bl 0x03068762
+        bl 0x03069f5a
         add r1,sp,#8
         movs r0,#16
         strd r0,r1,[sp]
@@ -43,7 +47,7 @@ def install_mono_renderer(image, changes):
         uxth r1,r7
         uxth r2,r4
         uxth r3,r5
-        bl 0x03067c78
+        bl 0x03069470
         add r6,r8
         add r7,r5
         sxth r7,r7
@@ -63,25 +67,25 @@ def install_mono_renderer(image, changes):
         bhs packed
         movs r2,#0
         mov r1,r2
-        b.n 0x03067ef6
+        b.n 0x030696ee
     packed:
         push {r4,r5,r6,lr}
         sub.w sp,sp,#512
         mov r6,sp
         mov r1,r6
-        bl 0x03067ee6
-        ldr r0,=0x0300c34c
+        bl 0x030696de
+        ldr r0,=0x0300c490
         ldr r0,[r0]
         ldr r1,[r6,#12]
         add r0,r1
         mov r1,r6
         movw r2,#512
-        bl 0x03055870
-        ldr r0,=0x0300c694
+        bl 0x0305652c
+        ldr r0,=0x0300c7d8
         ldrh r1,[r0]
-        ldr r0,=0x03006c70
+        ldr r0,=0x03007790
         add.w r0,r0,r1,lsl #14
-        ldr r1,=0x0300c5ac
+        ldr r1,=0x0300c6f0
         ldrb r1,[r1]
         lsls r1,r1,#30
         asrs r1,r1,#31
@@ -98,13 +102,13 @@ def install_mono_renderer(image, changes):
         movs r1,#0
         movs r2,#127
         movs r3,#31
-        b.w 0x030684ca
+        b.w 0x03069cc2
         .ltorg
     """
-    packed_entry = 0x03067e6c
-    for address,room,source in ((0x03067dfe,packed_entry-0x03067dfe,chunks),
-                                (packed_entry,0x03067ee6-packed_entry,draw),
-                                (0x03067fb0,6,f'b.n {packed_entry:#x}')):
+    packed_entry = 0x03069664
+    for address,room,source in ((0x030695f6,packed_entry-0x030695f6,chunks),
+                                (packed_entry,0x030696de-packed_entry,draw),
+                                (0x030697a8,6,f'b.n {packed_entry:#x}')):
         blob=assemble(source,address,room)
         offset=image.patch(0,address,blob)
         changes.append(dict(kind='animation_renderer',offset=offset,length=len(blob)))
@@ -134,11 +138,11 @@ def pack_extra_frames(image, rows, extra, changes):
         if data not in offsets:
             offsets[data] = start + len(payload)
             if offsets[data]+len(data)>end:
-                raise ValueError('Packed animation data exceeds the firmware image storage.')
+                raise AnimationCapacityError('Packed animation data exceeds the firmware image storage.')
             payload.extend(data)
         directory.extend(descriptor+struct.pack('<I',offsets[data]))
     if start>end:
-        raise ValueError('Boot frame directory exceeds the player image storage.')
+        raise AnimationCapacityError('Boot frame directory exceeds the player image storage.')
     header.extend(directory)
     header.extend(bytes(start-len(header)))
     data = header+payload
@@ -149,18 +153,18 @@ def pack_extra_frames(image, rows, extra, changes):
 def apply_shutdown(image, first, count, changes, frame_ms):
     # Both shutdown routines can reach the early and late draws in sequence.
     # Play the animation only at the late draw, including when the early stage is skipped.
-    helper=0x030640f8
-    loop=0x03069f1c
-    delay=0x030640b0
-    advance=0x03069ef6
+    helper=0x03065088
+    loop=0x03064ce4
+    delay=0x03065040
+    advance=0x03064cbe
     blocks=[
-        (0x030640aa,6,'b.n 0x030640ba'),
-        (0x03069ef0,6,'b.n 0x03069f00'),
-        (0x030640f0,8,f'bl {helper:#x}\nmovs r4,#10\nb.n 0x0306410a'),
-        (0x03069f14,8,f'bl {helper:#x}\nmovs r4,#10\nb.n 0x03069f30'),
+        (0x0306503a,6,'b.n 0x0306504a'),
+        (0x03064cb8,6,'b.n 0x03064cc8'),
+        (0x03065080,8,f'bl {helper:#x}\nmovs r4,#10\nb.n 0x0306509a'),
+        (0x03064cdc,8,f'bl {helper:#x}\nmovs r4,#10\nb.n 0x03064cf8'),
         (helper,18,f'push {{r4,r5,r6,lr}}\nmovw r4,#{first}\nmovw r5,#{count}\nmovw r6,#{frame_ms}\nb.w {loop:#x}'),
-        (loop,20,f'bl 0x03065898\nmov r0,r4\nbl 0x03067fb0\nbl 0x03068f3e\nb.w {delay:#x}'),
-        (delay,10,f'mov r0,r6\nbl 0x030691f4\nb.w {advance:#x}'),
+        (loop,20,f'bl 0x03067090\nmov r0,r4\nbl 0x030697a8\nbl 0x0306a736\nb.w {delay:#x}'),
+        (delay,10,f'mov r0,r6\nbl 0x0306a9ec\nb.w {advance:#x}'),
         (advance,10,f'adds r4,#1\nsubs r5,#1\nbne.n {loop:#x}\npop {{r4,r5,r6,pc}}'),
     ]
     for address,size,source in blocks:
@@ -191,9 +195,9 @@ def apply_intro(image, rows, intro, changes, shutdown=(), rates=None):
     timed_first_frame = replace or 'boot' in rates
     if timed_first_frame:
         # Keep the LCD startup delay separate from the first artwork frame.
-        patch('intro_first_frame',0x0305040e,b'\x00\xbf'*3)
+        patch('intro_first_frame',0x030505fa,b'\x00\xbf'*3)
         if replace and not extra:
-            patch('intro_loop',0x0305043c,assemble("movs r0,#0\npop {r4,r5,r6,pc}",0x0305043c,48))
+            patch('intro_loop',0x03050628,assemble("movs r0,#0\npop {r4,r5,r6,pc}",0x03050628,48))
             return
 
     # The adjacent volume display expands a byte into three ASCII digits.
@@ -226,7 +230,7 @@ def apply_intro(image, rows, intro, changes, shutdown=(), rates=None):
             movs r0,#0
             str r0,[sp]
             mov r0,sp
-            bl 0x03065df4
+            bl 0x030675ec
             ldr r0,[sp]
             tst r0,#{mask}
             bne pressed
@@ -262,14 +266,14 @@ def apply_intro(image, rows, intro, changes, shutdown=(), rates=None):
         code += 'movs r6,#4\n'
     code += """
     next:
-        bl 0x03065898
+        bl 0x03067090
         mov r0,r4
-        bl 0x03067fb0
-        bl 0x03068f3e
+        bl 0x030697a8
+        bl 0x0306a736
     """
     code += 'bl 0x03050310\ncbz r0,done\n' if skip else f'movw r0,#{frame_ms}\n'
     code += f"""
-        bl 0x030691f4
+        bl 0x0306a9ec
         adds r4,#1
         movw r0,#{last}
         cmp r4,r0
@@ -279,4 +283,5 @@ def apply_intro(image, rows, intro, changes, shutdown=(), rates=None):
         pop {{r4,r5,r6,pc}}
         .ltorg
     """
-    patch('intro_loop',0x0305043c,assemble(code,0x0305043c,48))
+    patch('intro_loop',0x03050628,assemble(code,0x03050628,48))
+

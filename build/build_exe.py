@@ -4,6 +4,7 @@ import argparse
 import os
 import re
 import hashlib
+import io
 import json
 import shutil
 import struct
@@ -19,6 +20,7 @@ EDITOR=ROOT/'src'
 BUILD=ROOT/'.build'
 DIST=ROOT/'dist'
 CSC=Path('C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe')
+DEFAULT_SDK=Path('C:/Program Files/Microsoft Office/root/Office16/ADDINS/Microsoft Power Query for Excel Integrated/bin')
 
 
 def run(args):
@@ -132,21 +134,35 @@ def bake_logo(path):
     return f'<svg class="wordmark" aria-hidden="true" viewBox="0 0 {width} {height}" width="{width*6}" height="{height*6}" shape-rendering="crispEdges"><path fill="#f3f3f3" d="{"".join(runs)}"/></svg>'
 
 
+def verify_runtime(runtime):
+    # Test the files that will ship, with no fallback to the developer's tools.
+    env = {k:v for k,v in os.environ.items() if not k.startswith(('SNOWYDAY_', 'PYTHON'))}
+    env['PYTHONIOENCODING']='utf-8'
+    env['SNOWYDAY_DATA_DIR']=str(runtime)
+    result = subprocess.run([str(runtime/'python/python.exe'), '-B',
+                             str(runtime/'editor/package_selftest.py')],
+                            cwd=runtime, env=env, capture_output=True, timeout=240,
+                            text=True, encoding='utf-8', errors='replace')
+    if result.returncode or 'PASS: 6702 boot frames' not in result.stdout:
+        raise RuntimeError('Package validation failed.\n'+result.stdout+result.stderr)
+    print('Verified packaged runtime including 6702 streamed boot frames.',flush=True)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--python-home',type=Path,default=Path(sys.executable).parent)
     parser.add_argument('--electron-dist',type=Path,required=True,help='Extracted official Electron Windows x64 distribution')
     parser.add_argument('--rcedit',type=Path,help='Path to rcedit-x64.exe for Windows executable branding')
+    parser.add_argument('--branded-electron',type=Path,help='Reuse a previously branded executable from the same Electron release')
+    parser.add_argument('--v3-image','--stock-image',type=Path,default=Path(os.environ.get('SNOWYDAY_V3_IMAGE') or os.environ.get('SNOWYDAY_STOCK_IMAGE') or ROOT/'firmware/ECHO NANO V3.0.0/NANOV300.IMG'),help='Verified ECHO NANO V3.0.0 firmware base')
     parser.add_argument('--makensis',type=Path,help='Build an installer with the supplied NSIS compiler')
-    parser.add_argument('--stock-image',type=Path,default=Path(os.environ.get('SNOWYDAY_STOCK_IMAGE') or ROOT/'firmware/stock/NANOV200.IMG'),
-                        help='Official ECHO NANO V2.00 firmware image to bundle')
     parser.add_argument('--nanite-dir',type=Path,default=Path(os.environ.get('SNOWYDAY_FIRMWARE_TOOLS') or ROOT/'nanitecfw-main'))
     parser.add_argument('--logo',type=Path,help='Original PNG wordmark for this build')
     parser.add_argument('--icon',type=Path,help='PNG for the Windows executable icon')
     parser.add_argument('--output-name',help='EXE filename inside dist')
     args=parser.parse_args()
-    if not args.stock_image.is_file():
-        parser.error('Provide the official ECHO NANO V2.00 image with --stock-image')
+    if not args.v3_image.is_file():
+        parser.error('Provide the official ECHO NANO V3.0.0 image with --v3-image')
     app_package=ROOT/'electron'
     app_info=json.loads((app_package/'package.json').read_text(encoding='utf-8'))
     product=app_info['productName']
@@ -164,8 +180,9 @@ def main():
         if executable.read(6)!=b'PE\0\0\x64\x86':
             raise ValueError('Electron must be a Windows x64 build')
     electron_version=(args.electron_dist/'version').read_text(encoding='utf-8').strip()
-    for folder in ('tools','tests'):
-        if not (args.nanite_dir/folder).is_dir():raise FileNotFoundError(args.nanite_dir/folder)
+    for name in ('build_controls_v8.py','rknano_fw.py'):
+        tool=args.nanite_dir/'tools'/name
+        if not tool.is_file():raise FileNotFoundError(tool)
     branding=ROOT/'assets/branding'
     args.logo=args.logo or branding/'snowyday_logo.png'
     args.icon=args.icon or branding/'desktop_icon.png'
@@ -174,17 +191,18 @@ def main():
     png_icon_file(args.icon,icon)
     cache=Path.home()/'AppData/Local/electron-builder/Cache/winCodeSign'
     rcedit=args.rcedit or next(iter(sorted(cache.glob('*/rcedit-x64.exe'))),None)
-    if rcedit is None or not rcedit.is_file():
-        parser.error('Pass --rcedit with the path to rcedit-x64.exe')
-    branded=BUILD/'SNOWYDAY.exe'
-    shutil.copyfile(electron,branded)
-    run([rcedit,branded,'--set-icon',icon,
-         '--set-version-string','FileDescription',product,
-         '--set-version-string','ProductName',product,
-         '--set-version-string','CompanyName','heirofplums',
-         '--set-version-string','InternalName',product,
-         '--set-version-string','OriginalFilename',branded.name,
-         '--set-file-version',version,'--set-product-version',version])
+    branded=args.branded_electron or BUILD/'SNOWYDAY.exe'
+    if not args.branded_electron:
+        if rcedit is None or not rcedit.is_file():
+            parser.error('Pass --rcedit with the path to rcedit-x64.exe')
+        shutil.copyfile(electron,branded)
+        run([rcedit,branded,'--set-icon',icon,
+             '--set-version-string','FileDescription',product,
+             '--set-version-string','ProductName',product,
+             '--set-version-string','CompanyName','heirofplums',
+             '--set-version-string','InternalName',product,
+             '--set-version-string','OriginalFilename',branded.name,
+             '--set-file-version',version,'--set-product-version',version])
     common=[CSC,'/nologo','/optimize+','/platform:x64','/r:System.dll','/r:System.Core.dll','/r:System.Drawing.dll','/r:System.Windows.Forms.dll']
     stdlib=BUILD/'python313.zip'
     with zipfile.ZipFile(stdlib,'w',zipfile.ZIP_DEFLATED,compresslevel=6) as archive:
@@ -209,7 +227,9 @@ def main():
     add(stdlib,'python/python313.zip')
     for file in (args.python_home/'DLLs').iterdir():
         if file.suffix in ('.pyd','.dll') and not any(part in file.name.lower() for part in ('tk','tcl','_test')):add(file,'python/DLLs/'+file.name)
-    for name in ('server.py','firmware.py','boot.py','configuration.py','control_configuration.py','verify_configuration.py','verify_candidate.py','package_selftest.py'):add(EDITOR/name,'editor/'+name)
+    for name in ('server.py','firmware.py','boot.py','configuration.py','control_configuration.py','verify_configuration.py','verify_candidate.py','package_selftest.py','uac_v3.py','verify_uac.py','native_v3.py'):add(EDITOR/name,'editor/'+name)
+    for name in ('external_boot.py','verify_external_boot.py'):
+        add(EDITOR/name,'editor/'+name)
     tree(EDITOR/'web','editor/web')
     files.pop('editor/web/snowyday-logo.svg',None)
     page=(EDITOR/'web/index.html').read_text(encoding='utf-8')
@@ -217,10 +237,12 @@ def main():
     page=page.replace('<body>','<body>\n<div id="studio-splash" aria-hidden="true">'+wordmark+'</div>',1)
     (BUILD/'variant-index.html').write_text(page,encoding='utf-8')
     add(BUILD/'variant-index.html','editor/web/index.html')
-    tree(args.nanite_dir/'tools','nanitecfw-main/tools')
-    tree(args.nanite_dir/'tests','nanitecfw-main/tests')
+    for name in ('build_controls_v8.py','rknano_fw.py'):
+        add(args.nanite_dir/'tools'/name,'nanitecfw-main/tools/'+name)
     tree(ROOT/'firmware/analysis/python-deps','firmware/analysis/python-deps')
-    add(args.stock_image,'firmware/stock/NANOV200.IMG')
+    if hashlib.sha256(args.v3_image.read_bytes()).hexdigest() != '5970e2653fc098c6e85601f1a5701140fe9c23c2e58a2d022af749c86e342780':
+        raise ValueError('Unexpected ECHO NANO V3.0.0 source')
+    add(args.v3_image,'firmware/ECHO NANO V3.0.0/NANOV300.IMG')
     notices=BUILD_SCRIPTS/'THIRD-PARTY-NOTICES.txt'
     add(notices,notices.name)
     license=args.nanite_dir/'LICENSE'
@@ -245,6 +267,7 @@ def main():
                 destination.parent.mkdir(parents=True,exist_ok=True)
                 shutil.copyfile(file,destination)
             (staging/'python/python313._pth').write_text(pth,encoding='ascii')
+            verify_runtime(staging)
             run([args.makensis,'/V2',f'/DSTAGING={staging}',f'/DOUTPUT={output}',
                  f'/DICON={icon}',f'/DVERSION={version}',f'/DPLUGINS={plugins}',
                  f'/DCLOSE_STUDIO={close_studio}',BUILD_SCRIPTS/'SNOWYDAY.nsi'])
@@ -252,6 +275,12 @@ def main():
         with zipfile.ZipFile(payload,'w',zipfile.ZIP_DEFLATED,compresslevel=6) as archive:
             for name,file in sorted(files.items()):archive.write(file,name)
             archive.writestr('python/python313._pth',pth)
+        with tempfile.TemporaryDirectory(prefix='verify-portable-',dir=BUILD) as folder:
+            with zipfile.ZipFile(payload) as archive:
+                for member in archive.namelist():
+                    if not member.startswith('electron/'):
+                        archive.extract(member,folder)
+            verify_runtime(Path(folder))
         version_file=BUILD/'PortableVersion.cs'
         version_file.write_text(f'[assembly: System.Reflection.AssemblyVersion("{version}.0")]\n'
                                 f'[assembly: System.Reflection.AssemblyFileVersion("{version}.0")]\n',encoding='ascii')
@@ -263,6 +292,8 @@ def main():
                   electronVersion=electron_version,signed=False,
                   package='NSIS installer' if args.makensis else 'portable executable',
                   stockFirmware='bundled')
+    manifest['longBootAnimations']='automatic'
+    manifest['firmwareBase']='3.0.0'
     if args.logo:manifest['logo']=dict(file=args.logo.name,sha256=hashlib.sha256(args.logo.read_bytes()).hexdigest())
     if args.icon:manifest['icon']=dict(file=args.icon.name,sha256=hashlib.sha256(args.icon.read_bytes()).hexdigest())
     (DIST/(output.stem+'-manifest.json')).write_text(json.dumps(manifest,indent=2),encoding='utf-8')

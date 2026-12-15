@@ -7,14 +7,15 @@ const readline = require('node:readline');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const runtime = path.resolve(process.resourcesPath, '..', '..');
-const profile = process.env.SNOWYDAY_HOME || path.join(process.env.LOCALAPPDATA || app.getPath('appData'), 'SNOWYDAY');
+const baseProfile = process.env.SNOWYDAY_HOME || path.join(process.env.LOCALAPPDATA || app.getPath('appData'), 'SNOWYDAY');
+const profile = baseProfile;
 const selfTest = process.argv.includes('--self-test');
 const startupTest = process.argv.includes('--startup-test');
 const builds = path.join(profile, 'SessionBuilds', randomUUID());
 const log = message => fs.appendFileSync(path.join(profile, 'companion.log'), message + '\n');
 const python = path.join(runtime, 'python', 'python.exe');
-const stockImage = path.join(runtime, 'firmware', 'stock', 'NANOV200.IMG');
-const updateFilename = 'NANOV200.IMG';
+const stockImage = path.join(runtime, 'firmware', 'ECHO NANO V3.0.0', 'NANOV300.IMG');
+const updateFilename = 'NANOV300.IMG';
 let win, worker, origin, token, stopping = false, canClose = false;
 
 fs.mkdirSync(path.join(profile, 'Electron'), { recursive: true });
@@ -28,9 +29,10 @@ function pythonOptions(outputDir) {
     env: {
       ...process.env,
       SNOWYDAY_DATA_DIR: path.join(profile, 'data'),
+      SNOWYDAY_BASE_DATA_DIR: path.join(baseProfile, 'data'),
       SNOWYDAY_OUTPUT_DIR: outputDir,
       SNOWYDAY_DESKTOP: '1',
-      SNOWYDAY_STOCK_IMAGE: stockImage,
+      SNOWYDAY_V3_IMAGE: stockImage,
       PYTHONIOENCODING: 'utf-8',
     },
   };
@@ -55,10 +57,24 @@ function notify(message) {
   if (win && !win.isDestroyed()) win.webContents.send('studio:message', message);
 }
 
-function reserveDownload(name) {
+// Keep the matching image and animation in one folder with their exact device names.
+const pairedDownloads = new Map();
+function reserveDownload(name, url) {
   const directory = app.getPath('downloads');
   fs.mkdirSync(directory, { recursive: true });
   const basename = path.win32.basename(name) || updateFilename;
+  const source = new URL(url);
+  if (source.searchParams.has('paired') && [updateFilename,'SNOWBOOT.BIN'].includes(basename)) {
+    const job = path.posix.dirname(source.pathname);
+    let folder = pairedDownloads.get(job);
+    if (!folder || !fs.existsSync(folder) || fs.existsSync(path.join(folder,basename))) {
+      folder = fs.mkdtempSync(path.join(directory,'SNOWYDAY-'));
+      pairedDownloads.set(job,folder);
+    }
+    const target=path.join(folder,basename);
+    fs.closeSync(fs.openSync(target,'wx'));
+    return target;
+  }
   const { name: stem, ext } = path.parse(basename);
   for (let suffix = 0; ; suffix++) {
     const target = path.join(directory, suffix ? `${stem} (${suffix})${ext}` : stem + ext);
@@ -69,7 +85,7 @@ function reserveDownload(name) {
       if (error.code !== 'EEXIST') throw error;
       if (basename.toUpperCase() === updateFilename) {
         const folder = fs.mkdtempSync(path.join(directory, 'SNOWYDAY-'));
-        return path.join(folder, updateFilename);
+        return path.join(folder, basename.toUpperCase());
       }
     }
   }
@@ -124,7 +140,7 @@ function toggleMaximize() {
 }
 
 async function openStudio() {
-  if (!fs.existsSync(stockImage)) throw new Error('The verified ECHO NANO V2.00 firmware base is missing. Reinstall SNOWYDAY.');
+  if (!fs.existsSync(stockImage)) throw new Error('The verified firmware source is missing. Reinstall SNOWYDAY.');
   Menu.setApplicationMenu(null);
   win = new BrowserWindow({
     title: 'SNOWYDAY', width: 1460, height: 980, minWidth: 320, minHeight: 360,
@@ -146,7 +162,7 @@ async function openStudio() {
   contents.session.on('will-download', (event, item, source) => {
     if (source !== contents) { event.preventDefault(); return; }
     try {
-      const destination = reserveDownload(item.getFilename());
+      const destination = reserveDownload(item.getFilename(), item.getURL());
       item.setSavePath(destination);
       item.once('done', (_, state) => {
         if (state !== 'completed') {

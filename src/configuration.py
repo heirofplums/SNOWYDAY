@@ -1,10 +1,10 @@
-"""Native menu patches for the verified V2 image; no new RAM or code sections."""
+"""Native menu patches for the verified V3 image; no new RAM or code sections."""
 import struct
 import re
 
-ICON_ADDRESSES = (0x03072e77, 0x03072e27, 0x03072dd7, 0x03072dff, 0x03072e4f)
-SETTINGS = {3: (0xed, (0xee, 0xf7, 0x100, 0x106, 0x107, 0x108)),
-            4: (0x120, (0x121, 0x133, 0x143, 0x147, 0x15d, 0x15e, 0x15f, 0x160, 0x161))}
+ICON_ADDRESSES = (0x03072f63, 0x03072f13, 0x03072ec3, 0x03072eeb, 0x03072f3b)
+SETTINGS = {3: (0xf0, (0xf1, 0xfa, 0x103, 0x109, 0x10a, 0x10b)),
+            4: (0x123, (0x124, 0x136, 0x75, 0x146, 0x15c, 0x15d, 0x15e, 0x15f, 0x160))}
 
 
 def assemble(source, address, room):
@@ -30,7 +30,7 @@ def assemble(source, address, room):
 
 def apply_library(stock, image, project, changes):
     config=project.get('configuration')
-    if not config or all(all(config['menus'][i]['features']) for i in (1,2)):
+    if not config or (not project['features']['hideFavorites'] and all(all(config['menus'][i]['features']) for i in (1,2))):
         return
     flags=[config['menus'][i]['features'] for i in (1,2)]
     if project['features']['hideFavorites'] and any(not any(f) for f in flags):
@@ -51,7 +51,7 @@ def apply_library(stock, image, project, changes):
     init=f'''
         push {{r4,r5,r6,r7,lr}}
         mov r7,r0
-        ldr r4,=0x0300e5b4
+        ldr r4,=0x0300e6a4
         movs r5,#0
         ldr r0,=0x03004100
         ldrb r0,[r0]
@@ -74,11 +74,11 @@ def apply_library(stock, image, project, changes):
     skip:
         cmp r6,#0
         bne next
-        ldr r4,=0x0300e7a8
+        ldr r4,=0x0300e898
         strb r5,[r4]
         ldrh r0,[r7]
-        bl 0x0307a6b2
-        ldr r1,=0x0300c3ea
+        bl 0x0307a826
+        ldr r1,=0x0300c4ae
         strh r0,[r1]
         strb r0,[r4,#5]
         bic r1,r0,#1
@@ -98,8 +98,8 @@ def apply_library(stock, image, project, changes):
         .ltorg
     '''
     lookup='''
-        ldr r1,=0x0300e5b4
-        ldr r3,=0x0300e7a8
+        ldr r1,=0x0300e6a4
+        ldr r3,=0x0300e898
         ldrb r3,[r3]
         movs r2,#0
     next:
@@ -116,11 +116,12 @@ def apply_library(stock, image, project, changes):
         bx lr
         .ltorg
     '''
-    patch('configured_library_lookup',22,0x0307a6b2,assemble(lookup,0x0307a6b2,0x26))
-    patch('configured_library_init',22,0x0307a6d8,assemble(init,0x0307a6d8,0x90))
+    patch('configured_library_lookup',22,0x0307a826,assemble(lookup,0x0307a826,0x26))
+    patch('configured_library_init',22,0x0307a84c,assemble(init,0x0307a84c,0x90))
     if project['features']['controls']:
-        from build_controls_v8 import branch, SLOTS
-        patch('configured_library_context',21,0x0307ad02,branch(0x0307ad02,SLOTS['menu_memory'][0]+8,'bl'))
+        from build_controls_v8 import branch
+        from control_configuration import SLOTS
+        patch('configured_library_context',21,0x0307ae76,branch(0x0307ae76,SLOTS['memory'][0]+8,'bl'))
 
 
 def apply_browser(stock, image, project, changes):
@@ -136,7 +137,7 @@ def apply_browser(stock, image, project, changes):
     # and dispatch drive table must change together when TF is the first row.
     source=f'''
         push {{r4,lr}}
-        ldr r4,=0x03004e54
+        ldr r4,=0x03004e8c
         movs r0,#0
         strh r0,[r4,#0x1ee]
         strh r0,[r4,#0x1f0]
@@ -147,13 +148,13 @@ def apply_browser(stock, image, project, changes):
         add r1,r4,#0x70
         movs r2,#0x80
         movs r0,#{label}
-        bl 0x030678f8
+        bl 0x030690f0
         pop {{r4,pc}}
         .ltorg
     '''
     for kind,addr,data in (
-        ('configured_browser_root',0x0307b8f2,assemble(source,0x0307b8f2,0x68)),
-        ('configured_browser_drive',0x0300e616,struct.pack('<HH',drive,drive))):
+        ('configured_browser_root',0x0307ba66,assemble(source,0x0307ba66,0x68)),
+        ('configured_browser_drive',0x0300e706,struct.pack('<HH',drive,drive))):
         off=image.patch(31,addr,data)
         changes.append(dict(kind=kind,offset=off,length=len(data)))
 
@@ -176,7 +177,7 @@ def apply_menus(stock, image, project, changes):
 
     for menu, (parent_id, ids) in SETTINGS.items():
         selected = [sid for sid, on in zip(ids, config['menus'][menu]['features']) if on]
-        if len(selected) == len(ids):
+        if menu == 3 and len(selected) == len(ids):
             continue
         if not selected and config['menus'][menu]['enabled']:
             raise ValueError('Keep at least one item in an enabled settings menu, or remove that menu.')
@@ -186,7 +187,7 @@ def apply_menus(stock, image, project, changes):
             # Original control layout retains its separate Knob Control entry.
             children = list(selected)
             if menu == 4 and not project['features']['controls']:
-                children.insert(min(2, len(children)), 0x140)
+                children.insert(sum(sid in children for sid in (0x124,0x136)), 0x143)
             resource('configured_settings_first_child', parent+6,
                      struct.pack('<H', children[0] if children else 0xffff))
             resource('configured_settings_count', parent+14, struct.pack('<H', len(children)))
@@ -205,37 +206,37 @@ def apply_menus(stock, image, project, changes):
     if order == list(range(5)):
         return
     count = len(order)
-    off = stock.region(21, 0x0300e5d0)[0]
+    off = stock.region(21, 0x0300e6c0)[0]
     rows = [bytes(stock.d[off+i*8:off+(i+1)*8]) for i in range(5)]
     entries = []
     for index, identity in enumerate(order):
         row = bytearray(rows[identity])
         row[1] = index
         entries.append(bytes(row))
-    patch('configured_main_rows', 21, 0x0300e5d0, b''.join(entries).ljust(40, b'\0'))
-    off = stock.region(21, 0x0307ad10)[0]
+    patch('configured_main_rows', 21, 0x0300e6c0, b''.join(entries).ljust(40, b'\0'))
+    off = stock.region(21, 0x0307ae84)[0]
     dispatch = bytes(stock.d[off:off+5])
-    patch('configured_main_dispatch', 21, 0x0307ad10, bytes(dispatch[i] for i in order))
+    patch('configured_main_dispatch', 21, 0x0307ae84, bytes(dispatch[i] for i in order))
     # Stable artwork identities remain at their original addresses. Only the
     # carousel pointer order changes; editing an icon never edits its neighbour.
     pointers = [ICON_ADDRESSES[i] for i in order]
     pointers += [pointers[-1]]*(5-count)
-    patch('configured_main_icons', 0, 0x03004124, struct.pack('<5I', *pointers))
-    patch('configured_main_previous_wrap', 21, 0x0307af8c, bytes((count-1, 0x22)))
-    patch('configured_main_next_wrap', 21, 0x0307b14c, bytes((count-1, 0x28)))
-    for addr, reg, maximum in ((0x0307b50c, 2, count-1), (0x0307b54e, 2, max(0,count-2)),
-                                (0x0307b612, 0, count-1), (0x0307b62c, 0, max(0,count-2))):
+    patch('configured_main_icons', 0, 0x03004164, struct.pack('<5I', *pointers))
+    patch('configured_main_previous_wrap', 21, 0x0307b100, bytes((count-1, 0x22)))
+    patch('configured_main_next_wrap', 21, 0x0307b2c0, bytes((count-1, 0x28)))
+    for addr, reg, maximum in ((0x0307b680, 2, count-1), (0x0307b6c2, 2, max(0,count-2)),
+                                (0x0307b786, 0, count-1), (0x0307b7a0, 0, max(0,count-2))):
         patch('configured_main_draw_bound', 21, addr, struct.pack('<H', 0x2800+(reg<<8)+maximum))
     initial = order.index(2) if 2 in order else 0
     if project['features']['controls']:
         patch('configured_main_initial_memory', 0, 0x03004100, struct.pack('<I', initial))
     if not project['features']['memory']:
-        patch('configured_main_initial_tab', 21, 0x0307a5f8, bytes((initial, 0x20, 0x08, 0x80)))
+        patch('configured_main_initial_tab', 21, 0x0307a76c, bytes((initial, 0x20, 0x08, 0x80)))
     # Automatic playback entry must use its new carousel index. If removed,
     # skip the auto-entry path instead of dispatching some unrelated menu.
     if 2 in order:
-        patch('configured_main_auto_playback', 21, 0x0307aebe, bytes((initial, 0x21)))
+        patch('configured_main_auto_playback', 21, 0x0307b032, bytes((initial, 0x21)))
     else:
         from build_controls_v8 import branch
-        patch('configured_main_no_auto_playback', 21, 0x0307aeb4,
-              branch(0x0307aeb4, 0x0307aed2, 'b.n'))
+        patch('configured_main_no_auto_playback', 21, 0x0307b028,
+              branch(0x0307b028, 0x0307b046, 'b.n'))

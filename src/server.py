@@ -20,7 +20,8 @@ from xml.etree import ElementTree
 from urllib.parse import urlparse
 import webbrowser
 
-from firmware import ROOT, REPO, STOCK, DEFAULT, Image, stock_image, asset_table, pixels, validate_project, project_hash, compose, audit
+from firmware import ROOT, REPO, STOCK, DEFAULT, Image, stock_image, asset_table, pixels, validate_project, project_hash, compose, audit, streams_boot
+import uac_v3
 
 HERE = Path(__file__).resolve().parent
 WEB = HERE / 'web'
@@ -34,7 +35,7 @@ IMAGE = None
 ASSETS = None
 MAX_BODY = 3_000_000 + (65535 - 240) * 4112  # JSON budget for the firmware frame directory
 PROJECT_LOCK = threading.Lock()
-UPDATE_FILENAME = 'NANOV200.IMG'
+UPDATE_FILENAME = 'NANOV300.IMG'
 
 
 def studio_page():
@@ -117,22 +118,27 @@ def build_job(job_id, project):
     try:
         output.mkdir(parents=True, exist_ok=False)
         (output / 'project.json').write_text(json.dumps(project, indent=2), encoding='utf-8')
+        filename = UPDATE_FILENAME
         update_job(job_id, message='Assembling selected functions and artwork', progress=15)
         stock, candidate, changes, _, _ = compose(project)
+        external = None
+        if streams_boot(changes):
+            import external_boot
+            update_job(job_id, message='Packing the full boot animation into SNOWBOOT.BIN', progress=30)
+            external = external_boot.write_animation(project, output / external_boot.NAME)
         # An updater ordering field, deliberately separate from the actual calendar date.
-        # Known already-produced C2.09 rollback uses 20261205. A packaged app
-        # does not carry every old image, but must still order after that image.
-        dates = [stock.date,'20261205']
+        # Order new updates after the last local release, even in a new profile.
+        dates = [stock.date,'20261210']
         # Keep only the updater sequence across sessions, not the compiled
         # image. Clearing the session cache must not make the next update older.
-        counter = DATA / 'updater-date.txt'
+        counter = Path(os.environ.get('SNOWYDAY_BASE_DATA_DIR', DATA)) / 'updater-date.txt'
         try:
             previous_date=counter.read_text().strip()
             if len(previous_date)==8 and datetime.strptime(previous_date,'%Y%m%d').strftime('%Y%m%d')==previous_date:
                 dates.append(previous_date)
         except (ValueError,OSError):
             pass
-        for p in (ROOT / 'firmware').glob('*/NANOV200.IMG'):
+        for p in (ROOT / 'firmware').glob('*/NANOV[23]00.IMG'):
             try:
                 dates.append(Image(p.read_bytes()).date)
             except (ValueError, OSError):
@@ -149,7 +155,7 @@ def build_job(job_id, project):
         digest = audit(stock, candidate, changes)
         candidate_path = output / 'candidate.bin'
         candidate_path.write_bytes(candidate.d)
-        update_job(job_id, message='Testing selected menus, controls and artwork in the ARM emulator', progress=45)
+        update_job(job_id, message='Testing controls, menus, UAC and artwork in the ARM emulator', progress=45)
         env = dict(os.environ)
         env['PYTHONPATH'] = os.pathsep.join([str(ROOT / 'firmware/analysis/python-deps'), str(REPO)])
         run = subprocess.run([sys.executable, str(HERE / 'verify_candidate.py'), str(candidate_path), str(output / 'project.json')],
@@ -162,15 +168,20 @@ def build_job(job_id, project):
         written = Image(candidate_path.read_bytes())
         if audit(stock, written, changes) != digest:
             raise ValueError('Written-image verification failed')
-        final = output / UPDATE_FILENAME
+        final = output / filename
         candidate_path.rename(final)
         manifest = dict(id=job_id, name=project['name'], sha256=digest, size=len(candidate.d),
                         projectHash=project_hash(project), updaterDate=date, created=datetime.now().astimezone().isoformat(),
                         crc=f'{candidate.crc_stored():08x}', features=project['features'], configuration=project.get('configuration'), assets=list(project['assets']),
                         validation='Generated-image structural checks and selected native ARM behavior tests passed; hardware unverified.')
+        from firmware import STOCK_HASH
+        manifest.update(filename=filename, sourceSha256=STOCK_HASH, uacLocation=uac_v3.location(project))
+        if external:
+            manifest['externalBoot'] = external
         (output / 'manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
         DATA.mkdir(parents=True,exist_ok=True)
-        temporary_counter=counter.with_suffix('.tmp')
+        counter.parent.mkdir(parents=True,exist_ok=True)
+        temporary_counter=counter.with_suffix(f'.{job_id}.tmp')
         temporary_counter.write_text(date,encoding='ascii')
         temporary_counter.replace(counter)
         update_job(job_id, status='ready', message='Firmware generated · tests passed', progress=100, manifest=manifest)
@@ -178,14 +189,16 @@ def build_job(job_id, project):
         update_job(job_id, status='failed', message=str(exc), progress=0)
 
 
-def copy_verified(blob, target, backup_dir, digest, tag):
+def copy_verified(blob, target, backup_dir, digest, tag, filename=UPDATE_FILENAME):
     """Copy only a previously validated image; stage, flush, verify, then rename."""
-    final = target / UPDATE_FILENAME
+    final = target / filename
     temporary = target / f'.snowyday-{tag}.tmp'
     if final.exists():
-        if final.stat().st_size > 32*1024*1024:
-            raise ValueError(f'The existing {UPDATE_FILENAME} is unexpectedly large; inspect it before replacing.')
+        if final.stat().st_size > (64 if filename == 'SNOWBOOT.BIN' else 32)*1024*1024:
+            raise ValueError(f'The existing {filename} is unexpectedly large; inspect it before replacing.')
         backup = backup_dir / f'previous-device-image-{secrets.token_hex(4)}.IMG'
+        if filename != UPDATE_FILENAME:
+            backup = backup.with_name(f'previous-{secrets.token_hex(4)}-{filename}')
         shutil.copyfile(final, backup)
     created=False
     try:
@@ -214,15 +227,26 @@ def upload(job_id, volume_id, acknowledged, project):
         volume = next((v for v in volumes if v['id'] == volume_id), None)
         if not volume:
             raise ValueError('The selected USB storage disconnected or changed. Scan again.')
-        source = OUTPUT / job_id / UPDATE_FILENAME
+        filename = UPDATE_FILENAME
+        source = OUTPUT / job_id / filename
         blob = source.read_bytes()
         image = Image(blob)
         if hashlib.sha256(blob).hexdigest() != job['manifest']['sha256'] or image.crc_calc() != image.crc_stored() or not image.header_copy_ok():
             raise ValueError('Generated image changed after validation. Generate again.')
-        if volume['free'] < len(blob) + 1024*1024:
+        external = job['manifest'].get('externalBoot')
+        animation = b''
+        if external:
+            animation = (source.parent / 'SNOWBOOT.BIN').read_bytes()
+            if hashlib.sha256(animation).hexdigest() != external['sha256']:
+                raise ValueError('Animation changed after validation. Generate again.')
+        if volume['free'] < len(blob) + len(animation) + 1024*1024:
             raise ValueError('Not enough free space on the selected player storage.')
         target = Path(volume['drive'] + '\\')
-        copy_verified(blob,target,OUTPUT/job_id,job['manifest']['sha256'],job_id)
+        if external:
+            copy_verified(animation, target, source.parent, external['sha256'], job_id, 'SNOWBOOT.BIN')
+        copy_verified(blob,target,OUTPUT/job_id,job['manifest']['sha256'],job_id,filename)
+        if external:
+            return dict(message='SNOWBOOT.BIN and NANOV300.IMG copied and verified. Safely eject, disconnect USB, and restart.')
         return dict(message='Copied and verified. Safely eject the player, disconnect USB, then restart to run its updater.')
 
 
@@ -269,10 +293,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(job if job else {'error':'Unknown build'}, 200 if job else 404)
             if path.startswith('/download/'):
                 parts = path.strip('/').split('/')
-                if len(parts) != 3 or parts[2] not in (UPDATE_FILENAME, 'manifest.json', 'TEST-RESULTS.txt'):
+                if len(parts) != 3 or parts[2] not in (UPDATE_FILENAME, 'SNOWBOOT.BIN', 'manifest.json', 'TEST-RESULTS.txt'):
                     raise ValueError('Unknown download')
                 with LOCK:
-                    ready = JOBS.get(parts[1], {}).get('status') == 'ready'
+                    job = JOBS.get(parts[1], {})
+                    ready = job.get('status') == 'ready' and (parts[2] != 'SNOWBOOT.BIN' or bool(job['manifest'].get('externalBoot')))
+                    if ready and parts[2].endswith('.IMG'):
+                        ready = parts[2] == job['manifest'].get('filename', UPDATE_FILENAME)
                 if not ready:
                     raise ValueError('Build is not ready')
                 name=parts[2]

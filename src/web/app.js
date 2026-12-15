@@ -18,6 +18,7 @@ const assets = new Map();
 const storageKey = 'snowyday.project.v1';
 let copiedFrames = [];
 const iconPaths = {
+ usb:'M12 20V4 M9 7L12 4L15 7 M12 16L6 12V9 M12 13L18 9V7 M5 8H7V10H5Z M17 6H19V8H17Z M10 19H14V22H10Z',
  select:'M6 3H18V6H21V18H18V21H6V18H3V6H6Z M10 8V16L16 12Z',
  knob:'M7 3H17V6H21V18H17V21H7V18H3V6H7Z M8 8H16V16H8Z M12 3V8',
  memory:'M5 4H19V8H21V20H3V4Z M7 4V10H17V4 M7 20V14H17V20',
@@ -26,7 +27,7 @@ const iconPaths = {
  labels:'M3 5H15 M9 5V19 M5 19H13 M15 12H21 M18 9V19',
 };
 const icon = name => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${iconPaths[name] || iconPaths.select}"/></svg>`;
-const sections = {menus:{title:'Menu & icons',icon:'library'},
+const sections = {uac:{title:'UAC charging',icon:'usb'},menus:{title:'Menu & icons',icon:'library'},
  rocker:{title:'Volume buttons',icon:'select'},
  power:{title:'Power button',icon:'select'},
  select:{title:'Select button', short:'Controls', control:'Select button', icon:'select', tag:'01'},
@@ -79,13 +80,29 @@ window.snowydayFlushProject=async()=>{
  await api('/api/project',project);
 };
 
+function renderGenerateLabel(){
+ if(busy)return;
+ const fresh=currentJob?.status==='ready'&&revision===buildRevision;
+ $('#generate').innerHTML=(fresh?'Firmware':'Generate firmware')+
+  '<span class="compile-caption">'+(fresh?'Latest build':'Compile + test')+'</span>';
+}
+function uacInspector(){
+ return toggleRow('uacInSettings','UAC charging mode','MOVES SELECTION TO SETTINGS')+
+  '<div class="section-label">Location</div>'+
+  binding('Charging mode',project.uacInSettings?'System Settings':'USB DAC')+
+  (project.uacInSettings?'':'<p class="description">Double-press Play/Pause in USB DAC mode.</p>')+
+  '<div class="section-label">Power source</div>'+
+  binding('Mobile','NANO battery')+binding('Computer','USB power only')+binding('Normal','USB + charging');
+}
 function renderNav() {
  $('#functions').setAttribute('role','tablist');
  const previous=$('.tab-indicator')?.getBoundingClientRect();
- $('#functions').innerHTML=[['menus','Menus','library'],['buttons','Buttons','select'],['screen','Screen','screen'],['functions','Functions','memory']].map(([key,label,shape])=>`<button class="workspace-tab ${activeTab===key?'active':''}" role="tab" aria-selected="${activeTab===key}" data-tab="${key}">${icon(shape)}<span>${label}</span></button>`).join('');
+ const tabs=[['menus','Menus','library'],['buttons','Buttons','select'],['screen','Screen','screen'],['functions','Functions','memory']];
+ $('#functions').innerHTML=tabs.map(([key,label,shape])=>`<button class="workspace-tab ${activeTab===key?'active':''}" role="tab" aria-selected="${activeTab===key}" data-tab="${key}">${icon(shape)}<span>${label}</span></button>`).join('');
  const indicator=document.createElement('span');indicator.className='tab-indicator';$('#functions').append(indicator);const target=$('.workspace-tab.active');indicator.style.width=target.offsetWidth+'px';indicator.style.left=target.offsetLeft+'px';if(previous){const end=indicator.getBoundingClientRect();indicator.animate([{transform:`translateX(${previous.left-end.left}px) scaleX(${previous.width/end.width})`},{transform:'translateX(0) scaleX(1)'}],{duration:210,easing:'cubic-bezier(.2,.8,.2,1)'});}
  $$('[data-tab]').forEach(button=>action(button,()=>choose(button.dataset.tab==='menus'?'menus':button.dataset.tab==='buttons'?'select':button.dataset.tab==='screen'?'screen':'memory')));
- const entries=[['memory','Remember menu tab','Return to the tab you last used.','memory'],['skipIntro','Skip intro','Skip the boot animation with a player button.','intro'],['volumeDirection','Knob direction','Correct the Volume Limit adjustment.','knob'],['shortLabel','Shorter screen label','Use “Always On” in the English menu.','labels']];
+ renderGenerateLabel();
+ const entries=[['memory','Remember menu tab','Return to the tab you last used.','memory'],['skipIntro','Skip intro','Skip the boot animation with a player button.','intro'],['volumeDirection','Knob direction','Correct the Volume Limit adjustment.','knob'],['shortLabel','Shorter screen label','Use “Always On” in the English menu.','labels'],['uacInSettings','UAC charging mode','MOVES SELECTION TO SETTINGS','uac']];
  $('#function-list').innerHTML=entries.map(([key,name,description,section])=>`<div class="function-item ${selected===section?'active':''}"><button class="function-name" data-function-detail="${section}">${icon(sections[section].icon)}<span><strong>${name}</strong><small>${description}</small></span></button><button class="toggle" role="switch" aria-label="${name}" aria-checked="${featureEnabled(key)}" data-feature-switch="${key}"></button></div>`).join('');
  $$('[data-function-detail]').forEach(button=>action(button,()=>choose(button.dataset.functionDetail,'functions')));
  $$('[data-feature-switch]').forEach(button=>action(button,()=>setFeature(button.dataset.featureSwitch,!featureEnabled(button.dataset.featureSwitch))));
@@ -106,11 +123,19 @@ function choose(key,context) {
  renderNav();renderInspector();if(activeTab==='menus')renderMenus();drawPreview();
 }
 function introSettings(){return project.intro??={skip:false,key:'SELECT',knob:false,frames:[]};}
-function featureEnabled(key){return key==='skipIntro'?!!project.intro?.skip:project.features[key];}
+function featureEnabled(key){if(key==='uacInSettings')return !!project.uacInSettings;return key==='skipIntro'?!!project.intro?.skip:project.features[key];}
 function toggleRow(key,title,detail) {
  return `<div class="setting-row"><div><strong>${title}</strong><small>${detail}</small></div><button class="toggle" role="switch" aria-label="${title}" aria-checked="${featureEnabled(key)}" data-toggle="${key}"></button></div>`;
 }
 function setFeature(key,enabled) {
+ if(key==='uacInSettings'){
+  project.uacInSettings=enabled;
+  const system=config().menus[4];
+  if(enabled)system.enabled=true;
+  system.features[2]=enabled;
+  changed();renderInspector();
+  return;
+ }
  const oldChoice=$('.layout-choice[aria-checked=true]')?.getBoundingClientRect();
  if(key==='skipIntro')introSettings().skip=enabled;
  else project.features[key]=enabled;
@@ -127,6 +152,7 @@ function controlLayouts() {
 }
 function renderInspector() {
  const meta=sections[selected],f=project.features;let body='';if(selected==='menus')body=menuInspector();
+ if(selected==='uac')body=uacInspector();
  if(selected==='select')body=`<p class="description">CHOOSE A CONTROL LAYOUT FOR YOUR PLAYER.</p>${controlLayouts()}${environmentControls()}`;
  if(selected==='rocker')body=`<p class="description">Set each volume button’s behavior by environment.</p>${controlLayouts()}${environmentControls()}`;
  if(selected==='power')body=`<p class="description">Power and screen controls keep their original behavior.</p><div class="section-label">Power button</div>${binding('Press','Screen on / off')}${binding('Hold','Power on / off')}<div class="section-label">Shutdown screen</div><p class="description">Change the image shown when the player turns off.</p><button class="button" id="power-art">Change shutdown artwork</button>`;
@@ -256,7 +282,7 @@ action($('#project-menu'),()=>{
  action($('#stop-companion'),async()=>{clearTimeout(saveTimer);await api('/api/project',project);if(desktopHost){desktopHost.command('close-studio');return;}await api('/api/shutdown',{});$('#generate').disabled=true;$('#upload').disabled=true;modal('stopped','See you next time','COMPANION CLOSED','<p>Your project is saved in this browser. Close this tab and use Launch SNOWYDAY.vbs to open the studio again.</p>');});
 });
 $('#project-file').addEventListener('change',async event=>{
- try {const file=event.target.files[0];if(!file)return;if(file.size>3_000_000+(65535-240)*4112)throw new Error('Project file is too large.');const value=await api('/api/validate',JSON.parse(await file.text()));project=value;$('#project-name').value=project.name;changed();renderInspector();$('#dialog').close();toast('Project opened.');}catch(error){toast(error.message);}finally{event.target.value='';}
+ try {const file=event.target.files[0];if(!file)return;if(file.size>3_000_000+(65535-240)*4112)throw new Error('Project file is too large.');const value=await api('/api/validate',JSON.parse(await file.text()));project=value;$('#project-name').value=project.name;choose(selected,activeTab);changed();$('#dialog').close();toast('Project opened.');}catch(error){toast(error.message);}finally{event.target.value='';}
 });
 $('#project-name').addEventListener('change',event=>{project.name=event.target.value.trim()||'My ECHO NANO';event.target.value=project.name;changed();});
 function tile(asset) {return `<button class="asset-tile ${project.assets[asset.id]?'edited':''}" data-asset="${asset.id}" title="${escape(asset.name)}"><canvas></canvas><span>${escape(asset.name)} · ${asset.width} × ${asset.height}</span><span>EDIT</span></button>`;}
@@ -385,15 +411,19 @@ function openAnimation(key,history={undo:[],redo:[]},restore=null) {
   ids.forEach((id,index)=>{if(shouldCheck(index))checkedSet.add(id);});
  };
  const mounted=new Map();
+ let cancelFrameDrag=null,moving=null;
  const virtual=ids.length>80;
- let columns=1,first=-1,last=-1;
- const rowStep=()=>parseFloat(getComputedStyle(grid).gridAutoRows)+parseFloat(getComputedStyle(grid).rowGap);
+ let columns=1,first=-1,last=-1,step,stride,rowGap,columnGap;
  function sizeGrid(){
-  columns=getComputedStyle(grid).gridTemplateColumns.split(' ').length;
-  if(virtual)grid.style.height=(Math.ceil(ids.length/columns)*rowStep()-parseFloat(getComputedStyle(grid).rowGap))+'px';
+  const style=getComputedStyle(grid);
+  columns=style.gridTemplateColumns.split(' ').length;
+  rowGap=parseFloat(style.rowGap);columnGap=parseFloat(style.columnGap);
+  step=parseFloat(style.gridAutoRows)+rowGap;
+  stride=parseFloat(style.gridTemplateColumns)+columnGap;
+  if(virtual)grid.style.height=(Math.ceil(ids.length/columns)*step-rowGap)+'px';
  }
  function renderWindow(){
-  const step=rowStep(),offset=frameBody.getBoundingClientRect().top-grid.getBoundingClientRect().top;
+  const offset=frameBody.getBoundingClientRect().top-grid.getBoundingClientRect().top;
   const start=virtual?Math.min(Math.max(0,Math.floor(offset/step)-2)*columns,Math.floor((ids.length-1)/columns)*columns):0;
   const end=virtual?Math.min(ids.length,start+(Math.ceil(frameBody.clientHeight/step)+5)*columns):ids.length;
   if(start===first && end===last)return;
@@ -410,7 +440,7 @@ function openAnimation(key,history={undo:[],redo:[]},restore=null) {
    card.className='frame-card';
    card.innerHTML=`<label class="frame-check"><input type="checkbox" data-frame-check="${id}"> FRAME ${index+1}</label>${tile(frameInfo(id))}`;
    const button=$('[data-asset]',card);
-   button.draggable=editable;
+   if(moving?.has(id))button.classList.add('frame-dragging');
    button.setAttribute('aria-pressed',String(checkedSet.size?checkedSet.has(id):selectedFrame===id));
    $('input',card).checked=checkedSet.has(id);
    const next=grid.children[index-start];
@@ -422,17 +452,17 @@ function openAnimation(key,history={undo:[],redo:[]},restore=null) {
  sizeGrid();renderWindow();frameBody.scrollTop=restore?.scrollTop??0;renderWindow();
  function revealFrame(index){
   if(!virtual)return;
-  const rowTop=grid.getBoundingClientRect().top+Math.floor(index/columns)*rowStep();
+  const rowTop=grid.getBoundingClientRect().top+Math.floor(index/columns)*step;
   const bounds=frameBody.getBoundingClientRect();
   if(rowTop<bounds.top)frameBody.scrollTop+=rowTop-bounds.top;
-  else if(rowTop+rowStep()>bounds.bottom)frameBody.scrollTop+=rowTop+rowStep()-bounds.bottom;
+  else if(rowTop+step>bounds.bottom)frameBody.scrollTop+=rowTop+step-bounds.bottom;
   renderWindow();
  }
  const resize=new ResizeObserver(()=>{sizeGrid();renderWindow();});
  resize.observe(frameBody);
  frameBody.addEventListener('scroll',renderWindow,{passive:true});
  let worker=null,geometryTimer;
- disposeFrames=()=>{clearTimeout(geometryTimer);request++;resize.disconnect();worker?.terminate();};
+ disposeFrames=()=>{cancelFrameDrag?.();clearTimeout(geometryTimer);request++;resize.disconnect();worker?.terminate();};
  const selectedIds=()=>{
   const checked=checkedIds();
   return new Set(checked.length?checked:selectedFrame===null?[]:[selectedFrame]);
@@ -498,6 +528,10 @@ function openAnimation(key,history={undo:[],redo:[]},restore=null) {
  };
  grid.addEventListener('dblclick',enterFrame);
  grid.addEventListener('keydown',event=>{if(event.key==='Enter')enterFrame(event);});
+ if(restore?.revealSelection&&positions.has(selectedFrame)){
+  revealFrame(positions.get(selectedFrame));
+  mounted.get(selectedFrame)?.scrollIntoView({block:'nearest',inline:'nearest'});
+ }
  if(restore?.focusSelection)mounted.get(selectedFrame)?.querySelector('button').focus({preventScroll:true});
 
  if(editable){
@@ -565,7 +599,7 @@ function openAnimation(key,history={undo:[],redo:[]},restore=null) {
   storeRate(state.rate);
   changed();openAnimation(key,history,{...state,scrollTop:frameBody.scrollTop,focusSelection:true});
  };
- const insertFrames=(added,index,selectInserted=false)=>{
+ const insertFrames=(added,index,{selectInserted=false,fromImport=false}={})=>{
   const otherCount=(key==='boot'?project.shutdownFrames:project.intro?.frames)?.length??0;
   if(ids.length+added.length+otherCount>65535-240){
    toast('Animation exceeds the player frame directory.');
@@ -581,7 +615,9 @@ function openAnimation(key,history={undo:[],redo:[]},restore=null) {
    const oldIndex=positions.get(id);
    return frameId(oldIndex+(oldIndex>=index?added.length:0));
   });
-  openAnimation(key,history,{...previous,checked,selectedFrame:frameId(index),selectionAnchor:frameId(index),focusSelection:true});
+  const state=fromImport?workspace():previous;
+  openAnimation(key,history,{...state,checked,selectedFrame:frameId(index),selectionAnchor:frameId(index),
+   focusSelection:true,revealSelection:fromImport});
  };
  const selectedPositions=()=>[...selectedIds()].map(id=>positions.get(id));
  action($('#duplicate-frames'),()=>{
@@ -604,65 +640,112 @@ function openAnimation(key,history={undo:[],redo:[]},restore=null) {
  });
  action($('#undo-frames'),()=>undoRedo(history.undo,history.redo));
  action($('#redo-frames'),()=>undoRedo(history.redo,history.undo));
+ const moveFrames=(moved,slot)=>{
+  const picked=ids.filter(id=>moved.has(id)),order=ids.filter(id=>!moved.has(id));
+  const insertAt=slot-picked.filter(id=>positions.get(id)<slot).length;
+  order.splice(insertAt,0,...picked);
+  if(order.every((id,index)=>id===ids[index]))return;
+  baseline=snapshot();
+  const firstMoved=frameId(insertAt);
+  const checked=picked.length>1||checkedSet.has(picked[0])?picked.map((_,i)=>frameId(insertAt+i)):[];
+  replaceSequence(order.map(id=>sources[positions.get(id)].bits));
+  commit({...baseline,checked,selectedFrame:firstMoved,selectionAnchor:firstMoved,focusSelection:true,revealSelection:true});
+ };
  if(editable){
-  let moving=null,marker=null,rangeGesture=false;
-  const clearDrop=()=>{
-   marker?.classList.remove('drop-before','drop-after');
-   marker=null;
-  };
-  const findDrop=event=>{
-   const tile=event.target.closest('[data-asset]');
-   if(!tile||!grid.contains(tile))return null;
-   const index=positions.get(Number(tile.dataset.asset));
-   const bounds=tile.getBoundingClientRect();
-   return {tile,index,after:event.clientX>bounds.left+bounds.width/2};
-  };
-  grid.addEventListener('pointerdown',event=>{rangeGesture=event.shiftKey;});
-  grid.addEventListener('dragstart',event=>{
-   const source=findDrop(event);
-   if(rangeGesture||!source||loading||sources.length!==ids.length){event.preventDefault();return;}
-   const checked=selectedIds();
-   moving=checked.has(ids[source.index])?ids.filter(id=>checked.has(id)):[ids[source.index]];
-   for(const tile of grid.querySelectorAll('[data-asset]'))tile.classList.toggle('frame-dragging',moving.includes(Number(tile.dataset.asset)));
-   event.dataTransfer.effectAllowed='move';
-   event.dataTransfer.setData('application/x-snowyday-frame','move');
-  });
-  grid.addEventListener('dragover',event=>{
-   if(!moving)return;
-   const target=findDrop(event);
-   clearDrop();
-   if(!target||moving.includes(ids[target.index]))return;
-   event.preventDefault();
-   event.dataTransfer.dropEffect='move';
-   marker=target.tile;
-   marker.classList.add(target.after?'drop-after':'drop-before');
-  });
-  grid.addEventListener('dragleave',event=>{
-   if(!grid.contains(event.relatedTarget))clearDrop();
-  });
-  grid.addEventListener('dragend',()=>{
-   clearDrop();
-   for(const tile of grid.querySelectorAll('[data-asset]'))tile.classList.remove('frame-dragging');
-   moving=null;
-  });
-  grid.addEventListener('drop',event=>{
-   const target=findDrop(event);
-   if(!moving||!target||moving.includes(ids[target.index]))return;
-   event.preventDefault();
-   const moved=new Set(moving);
-   const order=ids.filter(id=>!moved.has(id));
-   const insertAt=order.indexOf(ids[target.index])+Number(target.after);
-   order.splice(insertAt,0,...moving);
-   if(order.every((id,index)=>id===ids[index]))return;
-   const previous=snapshot();
-   baseline=previous;
-   const byId=new Map(ids.map((id,index)=>[id,sources[index].bits]));
-   replaceSequence(order.map(id=>byId.get(id)));
-   record();
-   changed();
-   const newIds=new Map(order.map((id,index)=>[id,frameId(index)]));
-   const checked=previous.checked.map(id=>newIds.get(id));
-   openAnimation(key,history,{...previous,checked,selectedFrame:frameId(insertAt),selectionAnchor:frameId(insertAt)});
+  grid.classList.add('reorderable');
+  grid.addEventListener('pointerdown',event=>{
+   const source=event.target.closest('[data-asset]');
+   if(!source||!event.isPrimary||event.button!==0||event.shiftKey||loading||sources.length!==ids.length)return;
+   cancelFrameDrag?.();
+   const {pointerId,clientX:startX,clientY:startY}=event;
+   const listeners=new AbortController(),options={signal:listeners.signal};
+   let x=startX,y=startY,ghost=null,marker=null,raf=0,lastTime=0,wheelUntil=0;
+   const scrollByPixels=delta=>{
+    // Stop at the first row instead of scrolling the timeline under the toolbar.
+    const available=frameBody.getBoundingClientRect().top-grid.getBoundingClientRect().top;
+    frameBody.scrollTop+=Math.max(delta,-Math.max(0,available));
+    renderWindow();
+   };
+   const dropSlot=()=>{
+    const body=frameBody.getBoundingClientRect(),rect=grid.getBoundingClientRect();
+    if(x<body.left||x>body.right||y<body.top||y>body.bottom||y<rect.top-rowGap/2)return null;
+    const row=Math.floor((y-rect.top+rowGap/2)/step);
+    const column=(x-rect.left+columnGap/2)/stride;
+    const col=Math.max(0,Math.min(columns-1,Math.floor(column)));
+    const index=Math.min(ids.length-1,row*columns+col);
+    const after=row*columns+col>=ids.length||column>col+.5;
+    return {tile:mounted.get(ids[index])?.querySelector('button'),after,slot:index+Number(after)};
+   };
+   const track=now=>{
+    const bounds=frameBody.getBoundingClientRect(),edge=Math.min(84,bounds.height/4);
+    const pressure=distance=>Math.max(0,Math.min(1,1-distance/edge))**2;
+    const direction=pressure(bounds.bottom-y)-pressure(y-bounds.top);
+    if(direction&&x>=bounds.left&&x<=bounds.right&&now>=wheelUntil){
+     scrollByPixels(direction*3*Math.max(0,Math.min(40,now-lastTime)));
+    }
+    lastTime=now;
+    const target=dropSlot();
+    if(marker!==target?.tile||marker&&marker.classList.contains('drop-after')!==target.after){
+     marker?.classList.remove('drop-before','drop-after');
+     marker=target?.tile;
+     marker?.classList.add(target.after?'drop-after':'drop-before');
+    }
+    raf=requestAnimationFrame(track);
+   };
+   const finish=release=>{
+    const moved=moving;
+    if(release){x=release.clientX;y=release.clientY;}
+    const target=release&&moved?dropSlot():null;
+    listeners.abort();cancelAnimationFrame(raf);
+    if(grid.hasPointerCapture(pointerId))grid.releasePointerCapture(pointerId);
+    marker?.classList.remove('drop-before','drop-after');
+    ghost?.remove();
+    for(const tile of $$('.frame-dragging',grid))tile.classList.remove('frame-dragging');
+    grid.classList.remove('reordering');
+    cancelFrameDrag=moving=null;
+    if(target&&!loading)moveFrames(moved,target.slot);
+   };
+   cancelFrameDrag=()=>finish(null);
+   const beginDrag=()=>{
+    if(!source.isConnected||loading){cancelFrameDrag();return false;}
+    // Capture on the persistent grid. The original tile can be recycled mid-drag.
+    grid.setPointerCapture(pointerId);
+    const id=Number(source.dataset.asset),selection=selectedIds();
+    moving=selection.has(id)?selection:new Set([id]);
+    const rect=source.getBoundingClientRect();
+    ghost=source.cloneNode(true);
+    ghost.removeAttribute('data-asset');ghost.inert=true;
+    ghost.classList.add('frame-drag-preview');
+    if(moving.size>1)ghost.dataset.count=moving.size;
+    Object.assign(ghost.style,{left:rect.left+'px',top:rect.top+'px',width:rect.width+'px',height:rect.height+'px'});
+    $('canvas',ghost).getContext('2d').drawImage($('canvas',source),0,0);
+    $('#dialog').append(ghost);
+    grid.classList.add('reordering');
+    for(const [id,card] of mounted)if(moving.has(id))$('button',card).classList.add('frame-dragging');
+    lastTime=performance.now();raf=requestAnimationFrame(track);
+    return true;
+   };
+   window.addEventListener('pointermove',e=>{
+    if(e.pointerId!==pointerId)return;
+    x=e.clientX;y=e.clientY;
+    if(!ghost&&(Math.hypot(x-startX,y-startY)<5||!beginDrag()))return;
+    ghost.style.transform='translate('+(x-startX)+'px,'+(y-startY)+'px)';
+   },options);
+   window.addEventListener('wheel',e=>{
+    if(!ghost&&(!e.deltaY||!beginDrag()))return;
+    e.preventDefault();e.stopPropagation();
+    wheelUntil=performance.now()+180;
+    scrollByPixels(e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?frameBody.clientHeight:1));
+   },{...options,capture:true,passive:false});
+   window.addEventListener('pointerup',e=>{if(e.pointerId===pointerId)finish(e);},options);
+   window.addEventListener('pointercancel',e=>{if(e.pointerId===pointerId)cancelFrameDrag();},options);
+   grid.addEventListener('lostpointercapture',e=>{if(e.target===grid&&e.pointerId===pointerId)cancelFrameDrag();},options);
+   window.addEventListener('blur',cancelFrameDrag,options);
+   window.addEventListener('keydown',e=>{
+    if(!ghost)return;
+    e.preventDefault();
+    if(e.key==='Escape')cancelFrameDrag();
+   },{...options,capture:true});
   });
  }
  const selectAll=value=>{
@@ -671,13 +754,38 @@ function openAnimation(key,history={undo:[],redo:[]},restore=null) {
   selectionAnchor=selectedFrame;
   updateSelection();
  };
+ const deleteFrames=(focused=null)=>{
+  if(loading||moving||sources.length!==ids.length)return;
+  const selected=selectedIds();
+  if(!selected.size&&selectionAnchor===null&&focused?.matches('[data-asset]'))selected.add(Number(focused.dataset.asset));
+  if(!selected.size)return;
+  baseline=snapshot();
+  const state={...workspace(),imported,previewDraft};
+  if(editable){
+   const remaining=sources.filter((_,i)=>!selected.has(ids[i]));
+   replaceSequence(remaining.map(frame=>frame.bits));
+   if(remaining.length){
+    const index=Math.min(ids.findIndex(id=>selected.has(id)),remaining.length-1);
+    state.selectedFrame=state.selectionAnchor=frameId(index);
+    state.focusSelection=true;
+   }
+  }else for(const id of selected)setFrame(id,'1'.repeat(inventory[id].width*inventory[id].height));
+  commit(state);
+ };
+ action($('#clear-frames'),()=>deleteFrames());
  frameKeys=event=>{
   if(event.defaultPrevented||event.altKey||event.isComposing)return;
   const k=event.key.toLowerCase();
   const control=event.target.closest('[data-asset],[data-frame-check]');
-  const valueInput=event.target.closest('input:not([type="checkbox"]),textarea,select,[contenteditable]');
+  const valueInput=event.target.closest('input:not([type="checkbox"]):not([type="range"]),textarea,select,[contenteditable]');
   if(valueInput)return;
   const command=event.ctrlKey||event.metaKey;
+  if(!command&&(k==='delete'||k==='backspace'||event.code==='Delete'||event.code==='Backspace')){
+   event.preventDefault();
+   if(!event.repeat)deleteFrames(control);
+   return;
+  }
+  if(event.target.matches('input[type="range"]'))return;
   if(command){
    if(!['a','c','v','z','y'].includes(k))return;
    event.preventDefault();
@@ -688,13 +796,8 @@ function openAnimation(key,history={undo:[],redo:[]},restore=null) {
    const indexes=selectedPositions();
    if(k==='c'&&indexes.length)copiedFrames=indexes.map(index=>sources[index].bits);
    if(k==='v'&&editable&&copiedFrames.length){
-    insertFrames(copiedFrames,(indexes.at(-1)??ids.length-1)+1,true);
+    insertFrames(copiedFrames,(indexes.at(-1)??ids.length-1)+1,{selectInserted:true});
    }
-   return;
-  }
-  if(k==='delete'){
-   event.preventDefault();
-   if(!event.repeat&&!loading)$('#clear-frames').click();
    return;
   }
   if(!ids.length)return;
@@ -704,11 +807,10 @@ function openAnimation(key,history={undo:[],redo:[]},restore=null) {
    if(!event.repeat)selectFrame(ids[index],{shiftKey:event.shiftKey,toggle:true});
    return;
   }
-  const columns=getComputedStyle(grid).gridTemplateColumns.split(' ').length;
-  const step={arrowleft:-1,arrowright:1,arrowup:-columns,arrowdown:columns}[k];
-  if(step===undefined&&k!=='home'&&k!=='end')return;
+  const jump={arrowleft:-1,arrowright:1,arrowup:-columns,arrowdown:columns}[k];
+  if(jump===undefined&&k!=='home'&&k!=='end')return;
   event.preventDefault();
-  const next=k==='home'?0:k==='end'?ids.length-1:index===undefined?0:Math.max(0,Math.min(ids.length-1,index+step));
+  const next=k==='home'?0:k==='end'?ids.length-1:index===undefined?0:Math.max(0,Math.min(ids.length-1,index+jump));
   if(event.shiftKey)selectionAnchor??=ids[index??0];
   selectFrame(ids[next],{shiftKey:event.shiftKey,reveal:true});
  };
@@ -959,8 +1061,13 @@ function openAnimation(key,history={undo:[],redo:[]},restore=null) {
  const importSequence=append=>{
   const retained=append?ids.length:0,other=(key==='boot'?project.shutdownFrames:project.intro?.frames)?.length??0;
   if(retained+other+imported.length>65535-240){status.textContent='IMPORT EXCEEDS THE PLAYER FRAME DIRECTORY';return;}
+  const insertAt=append?selectedPositions()[0]??ids.length:0;
   processFrames(imported.length,i=>convert(activeImports()[i]),frames=>{
-   replaceSequence(append?sources.map(frame=>frame.bits).concat(frames):frames);
+   if(append){
+    insertFrames(frames,insertAt,{selectInserted:true,fromImport:true});
+    return;
+   }
+   replaceSequence(frames);
    commit();
   });
  };
@@ -1005,16 +1112,9 @@ function openAnimation(key,history={undo:[],redo:[]},restore=null) {
   if(key==='boot'){delete project.assets[0];introSettings().frames=[];introSettings().replace=false;}
   storeRate(undefined);commit({scrollTop:frameBody.scrollTop});toast('Original animation restored.');
  });
- action($('#clear-frames'),()=>{
-  const selected=selectedIds();
-  baseline=snapshot();
-  if(editable)replaceSequence(sources.filter((_,i)=>!selected.has(ids[i])).map(frame=>frame.bits));
-  else for(const id of selected)setFrame(id,'1'.repeat(inventory[id].width*inventory[id].height));
-  commit({...workspace(),imported,previewDraft});
- });
 }
 async function openAssets() {
-
+ 
  const grouped=new Set([0,1,...sequence(204,239),...Object.values(animations).flatMap(a=>a.ids)]);
  modal('assets','ICONS & ANIMATIONS','ARTWORK LIBRARY',`<p>Animations play as groups. Choose Edit to work on individual frames.</p><input class="asset-search" id="asset-search" aria-label="Search artwork" placeholder="SEARCH ICONS OR ANIMATIONS"><div class="asset-grid" id="asset-grid"></div>`);
  const render=()=>{
@@ -1260,7 +1360,9 @@ function showBuild() {
  if(!currentJob){modal('build','Your next firmware starts here','COMPILE + TEST','<p>Select functions and edit artwork, then generate. SNOWYDAY checks the official source, builds your choices and tests the resulting firmware before enabling upload.</p>', '<button class="button primary" id="build-from-dialog">Generate firmware</button>');action($('#build-from-dialog'),generate);return;}
  const ready=currentJob.status==='ready',failed=currentJob.status==='failed',stale=ready&&revision!==buildRevision;
  const manifest=currentJob.manifest;
- modal('build',ready?'Ready for your ECHO NANO':failed?'Build stopped':'Generating your firmware','COMPILE + TEST',`<div class="build-result ${failed?'failed':''}">${escape(currentJob.message)}${ready?`<small>${stale?'Project changed since this build. Recompile before uploading.':'Emulator and file checks passed.'} Available until you close SNOWYDAY.</small>`:''}</div><div class="build-progress"><div style="width:${currentJob.progress}%"></div></div>${ready?`<div class="build-detail">${manifest.size.toLocaleString()} bytes · ${manifest.assets.length} edited bitmaps<br>Updater ordering date: ${manifest.updaterDate}<br>SHA-256: ${manifest.sha256}</div><div class="notice">The ordering date controls which image the player accepts; it is not the calendar build date. The Information screen keeps the base firmware version.</div><div class="downloads"><a href="/download/${currentJob.id}/NANOV200.IMG" download>Firmware image</a><button class="text-button" id="read-manifest">Build manifest</button><button class="text-button" id="read-tests">Test results</button></div>`:'<p>Original firmware and previous builds remain intact.</p>'}`,ready?`<button class="button" id="recompile">Recompile</button><button class="button primary" id="build-upload" ${stale?'disabled':''}>Select USB device</button>`:failed?'<button class="button primary" id="recompile">Recompile</button>':'');
+ const paired=manifest?.externalBoot?'?paired=1':'';
+ const buildNote=paired?'Keep NANOV300.IMG and SNOWBOOT.BIN together on internal storage. USB upload copies both. Leave SNOWBOOT.BIN on the player for future starts.':'The ordering date controls which image the player accepts. The Information screen keeps the base firmware version.';
+ modal('build',ready?'Ready for your ECHO NANO':failed?'Build stopped':'Generating your firmware','COMPILE + TEST',`<div class="build-result ${failed?'failed':''}">${escape(currentJob.message)}${ready?`<small>${stale?'Project changed since this build. Recompile before uploading.':'Emulator and file checks passed. Untested on hardware.'} Available until you close SNOWYDAY.</small>`:''}</div><div class="build-progress"><div style="width:${currentJob.progress}%"></div></div>${ready?`<div class="build-detail">${manifest.size.toLocaleString()} bytes · ${manifest.assets.length+' edited bitmaps / UAC '+escape(manifest.uacLocation||'USB DAC')}<br>Updater ordering date: ${manifest.updaterDate}<br>SHA-256: ${manifest.sha256}</div><div class="notice">${buildNote}</div><div class="downloads"><a href="/download/${currentJob.id}/${manifest.filename||'NANOV300.IMG'}${paired}" download>Download ${manifest.filename||'firmware image'}</a>${manifest.externalBoot?`<a href="/download/${currentJob.id}/SNOWBOOT.BIN?paired=1" download>SNOWBOOT.BIN · ${manifest.externalBoot.frames.toLocaleString()} frames</a>`:''}<button class="text-button" id="read-manifest">Build manifest</button><button class="text-button" id="read-tests">Test results</button></div>`:'<p>Original firmware and previous builds remain intact.</p>'}`,ready?`<button class="button" id="recompile">Recompile</button><button class="button primary" id="build-upload" ${stale?'disabled':''}>Select USB device</button>`:failed?'<button class="button primary" id="recompile">Recompile</button>':'');
  action($('#build-upload'),openUpload);action($('#recompile'),generate);action($('#read-manifest'),()=>readBuildDocument('manifest.json','BUILD MANIFEST'));action($('#read-tests'),()=>readBuildDocument('TEST-RESULTS.txt','TEST RESULTS'));
 }
 async function readBuildDocument(file,title) {
@@ -1279,13 +1381,13 @@ async function generate() {
   const poll=async()=>{
    try {currentJob=await api(`/api/jobs/${job.id}`);if(currentJob.status!=='building')buildRevision=snapshot;if(dialogKind==='build'&&$('#dialog').open)showBuild();
     if(currentJob.status==='building'){setTimeout(poll,900);return;}
-    busy=false;$('#generate').disabled=false;$('#generate').innerHTML='Firmware <span class="compile-caption">Latest build</span>';buildRevision=snapshot;$('#upload').disabled=currentJob.status!=='ready'||revision!==snapshot;
+    busy=false;$('#generate').disabled=false;$('#generate').innerHTML='Firmware <span class="compile-caption">Latest build</span>';buildRevision=snapshot;renderGenerateLabel();$('#upload').disabled=currentJob.status!=='ready'||revision!==snapshot;
     if(currentJob.status==='ready')toast(revision===snapshot?'Firmware generated and tested.':'Build finished. Newer edits need another generation.');
    } catch(error){busy=false;$('#generate').disabled=false;toast(error.message);}
   };setTimeout(poll,500);
  }catch(error){busy=false;$('#generate').disabled=false;toast(error.message);}
 }
-action($('#generate'),()=>currentJob?showBuild():generate());
+action($('#generate'),()=>currentJob&&revision===buildRevision?showBuild():generate());
 async function scanDevices() {
 
  const {devices}=await api('/api/devices');return devices;
@@ -1300,7 +1402,7 @@ async function openUpload() {
  if(!scanning.isConnected||dialogKind!=='upload'||!$('#dialog').open)return;
  const matches=devices.filter(d=>d.nanoInternal);
  const preferred=devices.find(d=>d.id===previous)??(matches.length===1?matches[0]:null);
- modal('upload','Send to your player','USB DATA TRANSFER',devices.length?`<p>Select the ECHO NANO’s internal storage. USB storage names are not enough to prove which drive belongs to the player.</p><label class="field-label" for="usb-volume">Connected USB storage</label><select id="usb-volume">${preferred?'':'<option value="">Choose internal player storage…</option>'}${devices.map(d=>`<option value="${d.id}"${d===preferred?' selected':''}>${escape(d.drive+' '+d.label+' · '+d.model)} · ${(d.size/1024/1024).toFixed(0)} MB</option>`).join('')}</select><label class="check-label"><input id="confirm-device" type="checkbox"><span>This is my ECHO NANO’s internal storage, and I have removed its TF card.</span></label><p class="notice">Upload copies NANOV200.IMG and verifies the copied bytes. Afterward, safely eject, disconnect and restart the player to install. An existing image is backed up locally before replacement.</p>`:'<div class="empty-state">No mounted USB data storage found.<br>Connect your ECHO NANO using a data cable and enable storage mode.</div>',`<button class="button" id="rescan-usb">Scan again</button>${devices.length?'<button class="button primary" id="confirm-upload" disabled>Upload firmware</button>':''}`);
+ modal('upload','Send to your player','USB DATA TRANSFER',devices.length?`<p>Select the ECHO NANO’s internal storage. USB storage names are not enough to prove which drive belongs to the player.</p><label class="field-label" for="usb-volume">Connected USB storage</label><select id="usb-volume">${preferred?'':'<option value="">Choose internal player storage…</option>'}${devices.map(d=>`<option value="${d.id}"${d===preferred?' selected':''}>${escape(d.drive+' '+d.label+' · '+d.model)} · ${(d.size/1024/1024).toFixed(0)} MB</option>`).join('')}</select><label class="check-label"><input id="confirm-device" type="checkbox"><span>This is my ECHO NANO’s internal storage, and I have removed its TF card.</span></label><p class="notice">Upload copies ${currentJob.manifest.externalBoot?'SNOWBOOT.BIN and NANOV300.IMG':currentJob.manifest.filename||'NANOV300.IMG'} and verifies the copied bytes. Afterward, safely eject, disconnect and restart the player to install. An existing image is backed up locally before replacement.</p>`:'<div class="empty-state">No mounted USB data storage found.<br>Connect your ECHO NANO using a data cable and enable storage mode.</div>',`<button class="button" id="rescan-usb">Scan again</button>${devices.length?'<button class="button primary" id="confirm-upload" disabled>Upload firmware</button>':''}`);
  action($('#rescan-usb'),openUpload);
  const update=()=>{$('#confirm-upload').disabled=!$('#usb-volume').value||!$('#confirm-device').checked;};
  $('#usb-volume')?.addEventListener('change',()=>{$('#confirm-device').checked=false;update();});
@@ -1316,13 +1418,15 @@ const menuDefinitions=[
  {name:'MUSIC SETTINGS',features:['LOOP SETTING','EQUALIZER','FILTER','CHANNEL BALANCE','VOLUME LIMIT','GAIN ADJUSTMENT']},
  {name:'SYSTEM SETTINGS',features:['SCREEN SETTINGS','SHUTDOWN SETTINGS','UAC CHARGING MODE','LANGUAGE','INFORMATION','MUSIC SUPPORT','RESET ALL SETTINGS','FORMAT DISK','FORMAT TF CARD']}
 ];
-const defaultBindings={"select": {"menu": {"press": "SELECT", "double": "NONE", "hold": "BACK"}, "playback": {"press": "PLAY / PAUSE", "double": "REPEAT MODE", "hold": "BACK"}, "scroll": {"press": "SELECT", "double": "NONE", "hold": "BACK"}, "confirm": {"press": "CONFIRM", "double": "NONE", "hold": "BACK"}}, "knob": {"menu": {"counterclockwise": "DEFAULT", "clockwise": "DEFAULT"}, "playback": {"counterclockwise": "PREVIOUS TRACK", "clockwise": "NEXT TRACK"}, "scroll": {"counterclockwise": "DEFAULT", "clockwise": "DEFAULT"}, "confirm": {"counterclockwise": "DEFAULT", "clockwise": "DEFAULT"}}, "rocker": {"menu": {"up_press": "DEFAULT", "up_double": "NONE", "up_hold": "DEFAULT", "down_press": "DEFAULT", "down_double": "NONE", "down_hold": "DEFAULT"}, "playback": {"up_press": "VOLUME +", "up_double": "NONE", "up_hold": "VOLUME +", "down_press": "VOLUME \u2212", "down_double": "NONE", "down_hold": "VOLUME \u2212"}, "scroll": {"up_press": "DEFAULT", "up_double": "NONE", "up_hold": "DEFAULT", "down_press": "DEFAULT", "down_double": "NONE", "down_hold": "DEFAULT"}, "confirm": {"up_press": "DEFAULT", "up_double": "NONE", "up_hold": "DEFAULT", "down_press": "DEFAULT", "down_double": "NONE", "down_hold": "DEFAULT"}}};
+const defaultBindings={"select": {"menu": {"press": "SELECT", "double": "NONE", "hold": "BACK"}, "playback": {"press": "PLAY / PAUSE", "double": "REPEAT MODE", "hold": "BACK"}, "scroll": {"press": "SELECT", "double": "NONE", "hold": "BACK"}, "confirm": {"press": "CONFIRM", "double": "NONE", "hold": "BACK"}}, "knob": {"menu": {"counterclockwise": "DEFAULT", "clockwise": "DEFAULT"}, "playback": {"counterclockwise": "PREVIOUS TRACK", "clockwise": "NEXT TRACK"}, "scroll": {"counterclockwise": "DEFAULT", "clockwise": "DEFAULT"}, "confirm": {"counterclockwise": "DEFAULT", "clockwise": "DEFAULT"}}, "rocker": {"menu": {"up_press": "DEFAULT", "up_double": "NONE", "up_hold": "DEFAULT", "down_press": "DEFAULT", "down_double": "NONE", "down_hold": "DEFAULT"}, "playback": {"up_press": "VOLUME +", "up_double": "NONE", "up_hold": "VOLUME +", "down_press": "VOLUME \u2212", "down_double": "ADD TO FAVORITE", "down_hold": "VOLUME \u2212"}, "scroll": {"up_press": "DEFAULT", "up_double": "NONE", "up_hold": "DEFAULT", "down_press": "DEFAULT", "down_double": "NONE", "down_hold": "DEFAULT"}, "confirm": {"up_press": "DEFAULT", "up_double": "NONE", "up_hold": "DEFAULT", "down_press": "DEFAULT", "down_double": "NONE", "down_hold": "DEFAULT"}}};
 let menuSelected=0,environment='playback';
-function config(){const c=project.configuration??=( {menus:menuDefinitions.map(m=>({enabled:true,features:m.features.map(()=>true)})),bindings:clone(defaultBindings)} );c.order??=[0,1,2,3,4];if(!c.bindings.select){const old=c.bindings;c.bindings=clone(defaultBindings);for(const e of ['menu','playback'])if(old[e])c.bindings.select[e]=old[e];}return c;}
+function config(){const c=project.configuration??=( {menus:menuDefinitions.map(m=>({enabled:true,features:m.features.map(()=>true)})),bindings:clone(defaultBindings)} );c.order??=[0,1,2,3,4];if(!c.bindings.select){const old=c.bindings;c.bindings=clone(defaultBindings);for(const e of ['menu','playback'])if(old[e])c.bindings.select[e]=old[e];}c.menus[4].features[2]=!!project.uacInSettings;return c;}
 const behaviorOptions=["DEFAULT", "SELECT", "CONFIRM", "BACK", "NONE", "PLAY / PAUSE", "REPEAT MODE", "PREVIOUS TRACK", "NEXT TRACK", "VOLUME +", "VOLUME \u2212", "PREVIOUS ITEM", "NEXT ITEM", "DECREASE", "INCREASE", "PREVIOUS OPTION", "NEXT OPTION"];
-function environmentControls(){const c=config(),assignments=c.bindings[selected][environment];const names={menu:'MAIN MENU',playback:'PLAYBACK',scroll:'MENU SCROLL',confirm:'YES / NO'};const gestures={press:'PRESS',double:'DOUBLE PRESS',hold:'HOLD',counterclockwise:'TURN LEFT',clockwise:'TURN RIGHT',up_press:'VOLUME + / PRESS',up_double:'VOLUME + / DOUBLE',up_hold:'VOLUME + / HOLD',down_press:'VOLUME − / PRESS',down_double:'VOLUME − / DOUBLE',down_hold:'VOLUME − / HOLD'};return `<fieldset class="environment-controls" ${project.features.controls?'':'disabled'}><legend>ENVIRONMENT</legend><div class="environment-tabs">${Object.entries(names).map(([e,name])=>`<button data-environment="${e}" aria-pressed="${environment===e}">${name}</button>`).join('')}</div>${Object.entries(assignments).map(([g,value])=>`<label class="binding"><span>${gestures[g]}</span><select data-binding="${g}" aria-label="${g} action">${behaviorOptions.map(v=>`<option ${value===v?'selected':''}>${v}</option>`).join('')}</select></label>`).join('')}</fieldset><button class="text-button" id="restore-bindings">RESTORE DEFAULT ASSIGNMENTS</button>`;}
+function environmentControls(){
+ const options=environment==='playback'?[...behaviorOptions,'ADD TO FAVORITE']:behaviorOptions;
+ const c=config(),assignments=c.bindings[selected][environment];const names={menu:'MAIN MENU',playback:'PLAYBACK',scroll:'MENU SCROLL',confirm:'YES / NO'};const gestures={press:'PRESS',double:'DOUBLE PRESS',hold:'HOLD',counterclockwise:'TURN LEFT',clockwise:'TURN RIGHT',up_press:'VOLUME + / PRESS',up_double:'VOLUME + / DOUBLE',up_hold:'VOLUME + / HOLD',down_press:'VOLUME − / PRESS',down_double:'VOLUME − / DOUBLE',down_hold:'VOLUME − / HOLD'};return `<fieldset class="environment-controls" ${project.features.controls?'':'disabled'}><legend>ENVIRONMENT</legend><div class="environment-tabs">${Object.entries(names).map(([e,name])=>`<button data-environment="${e}" aria-pressed="${environment===e}">${name}</button>`).join('')}</div>${Object.entries(assignments).map(([g,value])=>`<label class="binding"><span>${gestures[g]}</span><select data-binding="${g}" aria-label="${g} action">${options.map(v=>`<option ${value===v?'selected':''}>${v}</option>`).join('')}</select></label>`).join('')}</fieldset><button class="text-button" id="restore-bindings">RESTORE DEFAULT ASSIGNMENTS</button>`;}
 function renderIcon(canvas,asset){const bits=artworkBits(asset);let x0=asset.width,y0=asset.height,x1=-1,y1=-1;for(let i=0;i<bits.length;i++)if(bits[i]==='0'){const x=i%asset.width,y=Math.floor(i/asset.width);x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);}canvas.width=Math.max(1,x1-x0+1);canvas.height=Math.max(1,y1-y0+1);const ctx=canvas.getContext('2d');ctx.clearRect(0,0,canvas.width,canvas.height);ctx.fillStyle='#eee';if(x1<0)return;for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++)if(bits[y*asset.width+x]==='0')ctx.fillRect(x-x0,y-y0,1,1);}
-function menuInspector(){const m=menuDefinitions[menuSelected],c=config().menus[menuSelected];const rows=m.features.map((label,i)=>`<label class="menu-feature"><input type="checkbox" data-menu-feature="${i}" ${c.features[i]?'checked':''}>${label}</label>`);
+function menuInspector(){const m=menuDefinitions[menuSelected],c=config().menus[menuSelected];const rows=m.features.map((label,i)=>`<label class="menu-feature"><input type="checkbox" data-menu-feature="${i}" ${c.features[i]?'checked':''} ${menuSelected===4&&i===2&&!project.uacInSettings?'disabled title="Enable UAC charging mode in Functions"':''}>${label}</label>`);
  if(menuSelected===1||menuSelected===2){
   rows.splice(2,0,`<label class="menu-feature"><input type="checkbox" id="menu-favorites" ${project.features.hideFavorites?'':'checked'}>FAVORITES</label>`);
  }
@@ -1424,7 +1528,7 @@ function renderMenus(){
  const c=config();
  $('#menu-workspace').innerHTML=`<div class="menu-carousel">${c.order.map(i=>{const m=menuDefinitions[i];return c.menus[i].enabled?`<div data-menu-drag="${i}" class="menu-card ${menuSelected===i?'selected':''}"><button data-menu-pick="${i}"><canvas data-menu-preview="${i}"></canvas><span>${m.name}</span></button><button class="remove-menu" data-menu-remove="${i}" aria-label="Remove ${m.name}"><span aria-hidden="true"></span></button></div>`:'';}).join('')}<button class="add-menu" id="add-menu"><strong>＋</strong><span>ADD MENU</span></button></div>`;
  enableMenuDragging($('.menu-carousel'),c);
- $$('[data-menu-preview]').forEach(canvas=>getAsset(240+Number(canvas.dataset.menuPreview)).then(a=>{if(canvas.isConnected)renderIcon(canvas,a);}));$$('[data-menu-pick]').forEach(b=>action(b,()=>{menuSelected=Number(b.dataset.menuPick);choose('menus');}));$$('[data-menu-remove]').forEach(b=>action(b,()=>{c.menus[Number(b.dataset.menuRemove)].enabled=false;changed();choose('menus');}));action($('#add-menu'),()=>{modal('add-menu','ADD MENU','EXISTING DEVICE MENUS',`<p>Restore an existing menu. Entirely new features will need a future custom firmware system.</p>${menuDefinitions.map((m,i)=>`<button class="button" data-restore-menu="${i}" ${c.menus[i].enabled?'disabled':''}>${m.name}</button>`).join('')}`);$$('[data-restore-menu]').forEach(b=>action(b,()=>{c.menus[Number(b.dataset.restoreMenu)].enabled=true;changed();$('#dialog').close();choose('menus');}));});}
+ $$('[data-menu-preview]').forEach(canvas=>getAsset(240+Number(canvas.dataset.menuPreview)).then(a=>{if(canvas.isConnected)renderIcon(canvas,a);}));$$('[data-menu-pick]').forEach(b=>action(b,()=>{menuSelected=Number(b.dataset.menuPick);choose('menus');}));$$('[data-menu-remove]').forEach(b=>action(b,()=>{c.menus[Number(b.dataset.menuRemove)].enabled=false;if(b.dataset.menuRemove==='4'){project.uacInSettings=false;c.menus[4].features[2]=false;}changed();choose('menus');}));action($('#add-menu'),()=>{modal('add-menu','ADD MENU','EXISTING DEVICE MENUS',`<p>Restore an existing menu. Entirely new features will need a future custom firmware system.</p>${menuDefinitions.map((m,i)=>`<button class="button" data-restore-menu="${i}" ${c.menus[i].enabled?'disabled':''}>${m.name}</button>`).join('')}`);$$('[data-restore-menu]').forEach(b=>action(b,()=>{c.menus[Number(b.dataset.restoreMenu)].enabled=true;changed();$('#dialog').close();choose('menus');}));});}
 function bindConfiguration(){
  $('#intro-key')?.addEventListener('change',e=>{introSettings().key=e.target.value;changed();});
  $('#intro-knob')?.addEventListener('change',e=>{introSettings().knob=e.target.checked;changed();});
@@ -1435,7 +1539,7 @@ function bindConfiguration(){
   getAsset(240+menuSelected).then(a=>{const canvas=$('#selected-menu-icon');if(canvas)renderIcon(canvas,a);});
   action($('#edit-menu-icon'),()=>{openPixelEditor(240+menuSelected);});
   $('#menu-favorites')?.addEventListener('change',event=>setFeature('hideFavorites',!event.target.checked));
-  $$('[data-menu-feature]').forEach(b=>b.addEventListener('change',()=>{config().menus[menuSelected].features[Number(b.dataset.menuFeature)]=b.checked;changed();}));
+  $$('[data-menu-feature]').forEach(b=>b.addEventListener('change',()=>{if(menuSelected===4&&b.dataset.menuFeature==='2')setFeature('uacInSettings',b.checked);else{config().menus[menuSelected].features[Number(b.dataset.menuFeature)]=b.checked;changed();}}));
   action($('#restore-menus'),()=>{config().order=[0,1,2,3,4];config().menus=menuDefinitions.map(m=>({enabled:true,features:m.features.map(()=>true)}));changed();choose('menus');});
  }
 }
@@ -1445,7 +1549,8 @@ async function init() {
  const splash=$('#studio-splash');
  const openedAt=performance.now();
  try {
-  const state=await api('/api/state');token=state.token;inventory=state.assets;project=clone(state.project);desktop=state.desktop;document.body.classList.toggle('desktop',desktop);document.body.classList.toggle('electron',!!desktopHost);
+  const state=await api('/api/state');
+  token=state.token;inventory=state.assets;project=clone(state.project);desktop=state.desktop;document.body.classList.toggle('desktop',desktop);document.body.classList.toggle('electron',!!desktopHost);
   try {const saved=localStorage.getItem(storageKey);if(saved&&!desktop)project=await api('/api/validate',JSON.parse(saved));}catch{toast('Saved project could not be loaded. Starting with defaults.');}
   project.accent='#dedede';$('#project-name').value=project.name;choose('select');
   window.snowydayReady=true;
