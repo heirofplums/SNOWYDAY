@@ -8,6 +8,7 @@ from unicorn.arm_const import (UC_ARM_REG_PC, UC_ARM_REG_SP, UC_ARM_REG_LR,
 BASE = stock_image()
 TICKS = 0x0300c170
 STATE = 0x0300bec0
+ORIENTATION = STATE + 0x1c
 LAST_MENU = 0x03004100
 RAW, FLAGS = 0x0300c090, 0x0300c0ac
 CALLER = {21:0x0307aff2, 22:0x0307b3b6, 27:0x0307cfae, 31:0x0307da66,
@@ -25,6 +26,9 @@ class Machine:
         self.load(0)
         if mod:
             self.load(mod)
+        # These fixtures enter after the settings restore. Disabled is encoded as 1.
+        self.write32(ORIENTATION,1)
+        self.cpu.mem_write(0x0300c3e2,b'\x01')
         self.write32(0x0300c48c, next(s['offset'] for s in image.sections if s['name']=='lang'))
         self.cpu.mem_write(0x0300c1a0,b'\x02')
         self.cpu.mem_write(0x0300c1b0,b'\x01')  # 430-record language layout

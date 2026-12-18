@@ -6,7 +6,7 @@ The firmware compiler requires a compatible firmware-tool checkout containing `t
 
 ## Run the editor
 
-From the repository root in PowerShell:
+Run these commands in PowerShell from the repository root.
 
 ```powershell
 python -m pip install --target firmware/analysis/python-deps -r requirements.txt
@@ -25,22 +25,36 @@ Extract the official Electron 45.6.1 Windows x64 ZIP and use `makensis.exe` from
 python build/build_exe.py --electron-dist 'C:\path\to\electron-win32-x64' --makensis 'C:\path\to\makensis.exe' --stock-image 'C:\path\to\NANOV300.IMG'
 ```
 
-The installer is written to `dist/SNOWYDAY.Setup.<version>.exe` with the supplied official V3.0.0 image for offline use.
+The installer is written to `dist/SNOWYDAY.Setup.<version>.exe` with the supplied official V3.0.0 image for offline use. Omit `--makensis` and its path to build the portable `dist/SNOWYDAY-LATEST.exe`. Use `--dist-dir` to choose a different output directory.
 
 Both Windows builds run a required 6,702-frame animation test in the packaged runtime. The emulator checks every frame read from simulated storage against the expected display output.
 
-## Run checks
+## Rebuild the library scanner
 
-With the firmware image and tool checkout configured:
+The editor and both Windows packages use the included `src/scan/refresh.bin` and `src/scan/symbols.py`. Only rebuild them when changing the scanner source. Use the `bin` directory of the GNU Arm Embedded Toolchain 7-2017-q4-major for Windows.
 
 ```powershell
-python tests/test_host.py
-python tests/test_configuration.py
-python tests/test_uac_v3.py
-python src/package_selftest.py
+python build/build_scan.py 'C:\path\to\gcc-arm-none-eabi-7-2017-q4-major-win32\bin'
 ```
 
-For the offline UI test, make Playwright available via `NODE_PATH`, set `SNOWYDAY_OFFLINE=1`, and run `node tests/ui-smoke.cjs` and `node tests/ui-uac.cjs`. Set `SNOWYDAY_CHROME` to select a Chrome executable. The bitmap fixtures are generated from your local firmware image.
+## Run checks
+
+Run the firmware and host checks with the firmware image and tool checkout configured. The download tests use Node.js.
+
+```powershell
+python -m unittest discover -s tests
+python src/package_selftest.py
+node --test tests/firmware-download.cjs
+```
+
+For the offline UI tests, make Playwright available via `NODE_PATH` and set `SNOWYDAY_CHROME` to select a Chrome executable. The bitmap fixtures are generated from your local firmware image.
+
+```powershell
+$env:SNOWYDAY_OFFLINE = '1'
+node tests/ui-smoke.cjs
+node tests/ui-uac.cjs
+node tests/ui-library.cjs
+```
 
 ## Source layout
 

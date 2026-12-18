@@ -160,9 +160,14 @@ class ProjectValidation(unittest.TestCase):
         config={'menus':[{'enabled':True,'features':[True]*n} for n in (2,8,8,6,9)],'bindings':copy.deepcopy(firmware.DEFAULT_BINDINGS)}
         self.project['configuration']=config
         config['menus'][4]['features'][2]=self.project['uacInSettings']
+        config['menus'][3]['features'].append(self.project['gaplessPlayback'])
         config['bindings']['knob']['scroll']['clockwise']='NEXT ITEM'
         config['bindings']['rocker']['confirm']['up_press']='NEXT OPTION'
-        self.assertEqual(firmware.validate_project(self.project)['configuration'],config)
+        migrated=firmware.validate_project(self.project)
+        self.assertEqual(migrated['configuration']['bindings'],config['bindings'])
+        self.assertEqual(migrated['configuration']['menus'][5],dict(enabled=False,features=[]))
+        self.assertEqual(migrated['configuration']['menus'][1]['features'],[True]*9+[False])
+        self.assertEqual(firmware.validate_project(migrated),migrated)
         stock,image,changes,_,_=firmware.compose(self.project)
         image.finalize();firmware.audit(stock,image,changes)
         config['bindings']['power']={}
@@ -186,6 +191,41 @@ class ProjectValidation(unittest.TestCase):
 
 
 class UploadValidation(unittest.TestCase):
+    def test_download_and_usb_reject_swapped_firmware_even_with_valid_crc(self):
+        from unittest.mock import Mock
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(server, 'OUTPUT', Path(tmp)):
+            job = 'tested'
+            folder = Path(tmp) / job
+            folder.mkdir()
+            file = folder / server.UPDATE_FILENAME
+            stock, image, *_ = firmware.compose(firmware.DEFAULT)
+            image.finalize()
+            file.write_bytes(image.d)
+            manifest = dict(sha256=hashlib.sha256(image.d).hexdigest(),
+                            projectHash=firmware.project_hash(firmware.DEFAULT))
+            handler = Mock(path=f'/download/{job}/{file.name}')
+            handler.trusted.return_value = True
+            with patch.dict(server.JOBS, {job: dict(status='ready', manifest=manifest)}):
+                server.Handler.do_GET(handler)
+                handler.reply.assert_called_once_with(bytes(image.d), content_type='application/octet-stream')
+                handler.reply.reset_mock()
+                # Restore the stale shuffle flag behavior and repair the checksum.
+                offset, _ = stock.region(1, 0x0307ae4e)
+                image.patch(1, 0x0307ae4e, stock.d[offset:offset+20])
+                image.finalize()
+                self.assertEqual(image.crc_calc(), image.crc_stored())
+                file.write_bytes(image.d)
+                server.Handler.do_GET(handler)
+                error, status = handler.reply.call_args.args
+                self.assertEqual(status, 400)
+                self.assertIn('changed after validation', error['error'])
+                with patch.object(server, 'usb_volumes', return_value=[dict(id='test')]), \
+                     patch.object(server, 'copy_verified') as transfer:
+                    with self.assertRaisesRegex(ValueError, 'changed after validation'):
+                        server.upload(job, 'test', True, firmware.DEFAULT)
+                    transfer.assert_not_called()
+
     def test_paired_upload_rejects_a_changed_animation_and_copies_both_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)

@@ -24,12 +24,13 @@ const { execFileSync } = require('node:child_process');
 import json, sys
 sys.path.insert(0, sys.argv[1])
 from firmware import DEFAULT, asset_table, pixels, stock_image
+from screensaver import default_frames
 image = stock_image()
 rows = asset_table(image)
-state = dict(token='fixture', project=DEFAULT, desktop=False,
+state = dict(token='fixture', project=DEFAULT, desktop=False, screensaverDefault=default_frames(),
              assets=[{k: v for k, v in row.items() if k not in ('offset', 'size')} for row in rows])
 print(json.dumps(dict(state=state, assets={r['id']: dict(r, pixels=pixels(image, r)) for r in rows})))
-`,editorPath],{maxBuffer:2*1024*1024}));
+`,editorPath],{maxBuffer:4*1024*1024}));
  const testOutput=path.join(__dirname,'output');
  fs.mkdirSync(testOutput,{recursive:true});
  const fixtures=path.join(__dirname,'fixtures');
@@ -37,6 +38,9 @@ print(json.dumps(dict(state=state, assets={r['id']: dict(r, pixels=pixels(image,
  const pixelLogo=path.join(fixtures,'snowyday_logo_bw.png');
  await page.addInitScript(()=>{window.snowydayDesktop={command(){},onMessage(handler){window.nativeHandlers??=[];window.nativeHandlers.push(handler);window.nativeDownloadMessage=event=>window.nativeHandlers.forEach(fn=>fn(event.data));}};});
  if(process.env.SNOWYDAY_OFFLINE==='1'){
+  // Simulate opening a project created before knob double press and softlock.
+  delete fixture.state.project.powerDouble;
+  delete fixture.state.project.screenSoftlock;
   const html=execFileSync('python',['-c','import sys;sys.path.insert(0,sys.argv[1]);import server;sys.stdout.buffer.write(server.studio_page())',editorPath]);
   await page.route('**/*',async route=>{
    const url=new URL(route.request().url());
@@ -73,7 +77,14 @@ print(json.dumps(dict(state=state, assets={r['id']: dict(r, pixels=pixels(image,
  assert.equal(await page.locator('#project-name').evaluate(el=>getComputedStyle(el).userSelect),'text');
  const labelBounds=await page.locator('.knob-label').boundingBox();
  const stable=await page.locator('main').boundingBox();
- await page.getByRole('tab',{name:'Functions',exact:true}).click();
+ const addFunction=page.locator('#add-function');
+ assert.equal(await addFunction.evaluate(el=>getComputedStyle(el).borderColor),'rgba(0, 0, 0, 0)');
+ await addFunction.hover();
+ assert.equal(await addFunction.evaluate(el=>getComputedStyle(el).borderRadius),'8px');
+ await addFunction.click();
+ assert.equal(await page.locator('#inspector h2').innerText(),'TAB MEMORY');
+ assert.equal(await page.locator('#function-art').count(),0);
+ assert.ok(await addFunction.isHidden());
  async function checkTabSizes(){
   const sizes=await page.locator('.workspace-tab').evaluateAll(tabs=>tabs.map(tab=>[tab.offsetWidth,tab.offsetHeight]));
   assert.equal(sizes.length,4);
@@ -83,12 +94,6 @@ print(json.dumps(dict(state=state, assets={r['id']: dict(r, pixels=pixels(image,
   }
  }
  await checkTabSizes();
- for(const id of ['add-function','function-art']){
-  const button=page.locator('#'+id);
-  assert.equal(await button.evaluate(el=>getComputedStyle(el).borderColor),'rgba(0, 0, 0, 0)');
-  await button.hover();
-  assert.equal(await button.evaluate(el=>getComputedStyle(el).borderRadius),'8px');
- }
  const introCard=page.locator('.function-item').filter({has:page.locator('[data-function-detail="intro"]')});
  await introCard.click({position:{x:5,y:5}});
  assert.ok(await introCard.evaluate(card=>card.classList.contains('active')));
@@ -113,7 +118,11 @@ print(json.dumps(dict(state=state, assets={r['id']: dict(r, pixels=pixels(image,
  }
  await page.getByRole('tab',{name:'Buttons',exact:true}).click();
 
- for(const tab of ['Screen','Functions','Menus','Buttons']){await page.getByRole('tab',{name:tab,exact:true}).click();assert.deepEqual(await page.locator('main').boundingBox(),stable);}
+ for(const tab of ['Screen','Functions','Menus','Buttons']){
+  await page.getByRole('tab',{name:tab,exact:true}).click();
+  assert.deepEqual(await page.locator('main').boundingBox(),stable);
+  assert.equal(await addFunction.isVisible(),tab!=='Functions');
+ }
  assert.equal(await page.locator('#save-state').count(),0);
  assert.equal(await page.locator('#view-scale').count(),0);
  assert.equal(await page.locator('.knob-label').evaluate(el=>getComputedStyle(el).width),'180px');
@@ -132,7 +141,7 @@ print(json.dumps(dict(state=state, assets={r['id']: dict(r, pixels=pixels(image,
  assert.equal(await dropdown.evaluate(el=>getComputedStyle(el,'::picker(select)').borderRadius),'8px');
  assert.equal(await dropdown.locator('option:checked').evaluate(el=>getComputedStyle(el,'::checkmark').width),'6px');
 
- await page.locator('[data-binding="clockwise"]').selectOption('NEXT ITEM');
+ await page.locator('[data-binding="clockwise"]').selectOption('SELECT');
  await page.locator('[data-hotspot="rocker"]').click();
  assert.equal(await page.locator('[data-environment="scroll"]').getAttribute('aria-pressed'),'true');
  assert.equal(await page.locator('[data-binding]').count(),6);
@@ -141,10 +150,108 @@ print(json.dumps(dict(state=state, assets={r['id']: dict(r, pixels=pixels(image,
  await page.locator('[data-hotspot="select"]').click();
  assert.equal(await page.locator('[data-environment="confirm"]').getAttribute('aria-pressed'),'true');
  assert.equal(await page.locator('[data-binding="press"]').inputValue(),'CONFIRM');
- await page.locator('[data-hotspot="power"]').click();assert.equal(await page.locator('[data-environment]').count(),0);
+ await page.locator('[data-hotspot="power"]').click();
+ assert.equal(await page.locator('[data-environment]').count(),4);
+ assert.deepEqual(await page.locator('[data-binding]').evaluateAll(rows=>rows.map(el=>el.dataset.binding)),['press','double']);
+ assert.equal(await page.locator('[data-binding="hold"]').count(),0);
+ assert.equal(await page.locator('.shutdown-settings legend').textContent(),'SHUTDOWN');
+ assert.equal(await page.locator('.shutdown-settings .binding span').textContent(),'HOLD');
+ assert.deepEqual(await page.locator('#shutdown-key option').allTextContents(),
+  ['KNOB','SELECT BUTTON','VOLUME −','VOLUME +','UNASSIGNED']);
+ const powerTap=page.locator('[data-binding="press"]');
+ const powerDouble=page.locator('[data-binding="double"]');
+ assert.equal(await powerTap.inputValue(),'SCREEN ON / OFF');
+ assert.equal(await powerDouble.inputValue(),'NONE');
+ assert.equal(await powerDouble.locator('option[value=DEFAULT]').count(),0);
+ assert.equal(await powerDouble.locator('option[value=NONE]').count(),1);
+ await page.locator('[data-environment="playback"]').click();
+ await powerTap.selectOption('PLAY / PAUSE');
+ await powerDouble.selectOption('BACK');
+ assert.equal(await page.locator('.power-label span').textContent(),'PLAY / PAUSE');
+ await page.locator('[data-environment="scroll"]').click();
+ assert.equal(await powerTap.inputValue(),'SCREEN ON / OFF');
+ assert.equal(await powerDouble.inputValue(),'NONE');
+ await powerTap.selectOption('SELECT');
+ await page.locator('[data-environment="playback"]').click();
+ assert.equal(await powerTap.inputValue(),'PLAY / PAUSE');
+ assert.equal(await powerDouble.inputValue(),'BACK');
+ const showSoftlock=async()=>{
+  await page.click('[data-tab="functions"]');
+  await page.click('[data-function-detail="softlock"]');
+ };
+ const softlockSwitch=page.locator('[data-feature-switch="screenSoftlock"]');
+ const trackControls=page.locator('[data-softlock-action="tracks"]');
+ await showSoftlock();
+ assert.equal(await softlockSwitch.getAttribute('aria-checked'),'false');
+ await softlockSwitch.click();
+ await trackControls.check();
+ await page.click('[data-tab="buttons"]');
+ await page.click('[data-hotspot="power"]');
+ await page.locator('[data-layout="original"]').click();
+ assert.equal(await powerTap.isDisabled(),true);
+ assert.equal(await powerDouble.isDisabled(),true);
+ assert.equal(await powerDouble.inputValue(),'BACK');
+ await showSoftlock();
+ assert.ok(await softlockSwitch.isDisabled());
+ assert.equal(await softlockSwitch.getAttribute('aria-checked'),'false');
+ assert.ok(await trackControls.isDisabled());
+ await page.click('#softlock-layout');
+ await page.locator('[data-layout="custom"]').click();
+ await showSoftlock();
+ assert.ok(await trackControls.isChecked() && await trackControls.isEnabled());
+ await softlockSwitch.click();
+ await page.click('[data-tab="buttons"]');
+ await page.click('[data-hotspot="power"]');
+ assert.equal(await powerTap.inputValue(),'PLAY / PAUSE');
+ assert.equal(await powerDouble.inputValue(),'BACK');
  await page.locator('[data-hotspot="knob"]').click();await page.locator('[data-environment="scroll"]').click();
- assert.equal(await page.locator('[data-binding="clockwise"]').inputValue(),'NEXT ITEM');
- await page.locator('#restore-bindings').click();await page.locator('[data-hotspot="select"]').click();
+ assert.equal(await page.locator('[data-binding="clockwise"]').inputValue(),'SELECT');
+ await page.locator('#restore-bindings').click();
+ await page.locator('[data-hotspot="power"]').click();
+ assert.equal(await powerTap.inputValue(),'SCREEN ON / OFF');
+ await page.locator('[data-environment="playback"]').click();
+ assert.equal(await powerTap.inputValue(),'SCREEN ON / OFF');
+ assert.equal(await powerDouble.inputValue(),'NONE');
+ // All nine physical button gestures can switch the screen in each environment.
+ const screenAction='SCREEN ON / OFF';
+ const screenRows={
+  select:['press','double','hold'],
+  rocker:['up_press','up_double','up_hold','down_press','down_double','down_hold']
+ };
+ await powerTap.selectOption('PLAY / PAUSE');
+ for(const env of ['menu','playback','scroll','confirm']){
+  await page.locator(`[data-environment="${env}"]`).click();
+  await page.locator('[data-hotspot="knob"]').click();
+  assert.equal(await page.locator(`[data-binding] option[value="${screenAction}"]`).count(),0);
+  for(const [control,gestures] of Object.entries(screenRows)){
+   await page.locator(`[data-hotspot="${control}"]`).click();
+   for(const gesture of gestures){
+    const field=page.locator(`[data-binding="${gesture}"]`);
+    assert.equal(await field.locator(`option[value="${screenAction}"]`).count(),1);
+    await field.selectOption(screenAction);
+   }
+   assert.equal(await page.locator(`.${control}-label span`).textContent(),screenAction);
+  }
+ }
+ await page.evaluate(()=>window.snowydayFlushProject());
+ await page.reload();
+ await page.waitForFunction(()=>window.snowydayReady===true);
+ assert.equal(await page.locator('.power-label span').textContent(),'PLAY / PAUSE');
+ for(const [control,gestures] of Object.entries(screenRows)){
+  await page.locator(`[data-hotspot="${control}"]`).click();
+  for(const env of ['menu','playback','scroll','confirm']){
+   await page.locator(`[data-environment="${env}"]`).click();
+   assert.deepEqual(await page.locator('[data-binding]').evaluateAll(fields=>fields.map(f=>f.value)),gestures.map(()=>screenAction));
+  }
+ }
+ await page.locator('[data-layout="original"]').click();
+ assert.ok(await page.locator('[data-binding]').evaluateAll(fields=>fields.every(f=>f.matches(':disabled')&&f.value==='SCREEN ON / OFF')));
+ await page.locator('[data-layout="custom"]').click();
+ await page.locator('#restore-bindings').click();
+ assert.equal(await page.locator('[data-binding="up_press"]').inputValue(),'DEFAULT');
+ await checkShutdownSettings(page,editorPath);
+ await page.locator('[data-hotspot="select"]').click();
+ assert.equal(await powerTap.inputValue(),'CONFIRM');
 
  assert.deepEqual(await page.locator('.top-actions button').evaluateAll(buttons=>buttons.map(button=>button.id)),['generate','project-menu','upload']);
  assert.deepEqual(await page.locator('[data-window]').evaluateAll(buttons=>buttons.map(button=>[button.dataset.window,button.tabIndex])),[['minimize',-1],['maximize',-1],['close',-1]]);
@@ -217,7 +324,7 @@ print(json.dumps(dict(state=state, assets={r['id']: dict(r, pixels=pixels(image,
  await page.getByRole('heading',{name:'Power button',exact:true}).waitFor();
  await page.getByRole('tab',{name:'Functions',exact:true}).click();
  await page.locator('[data-feature-switch="memory"]').click();
- const memory=page.locator('#inspector').getByRole('switch',{name:'Remember menu tab'});
+ const memory=page.locator('#inspector').getByRole('switch',{name:'Tab memory'});
  assert.equal(await memory.getAttribute('aria-checked'),'true');await memory.click();
  assert.equal(await memory.getAttribute('aria-checked'),'false');
  await page.reload();await page.getByRole('tab',{name:'Functions',exact:true}).click();
@@ -1051,3 +1158,118 @@ print(json.dumps(dict(state=state, assets={r['id']: dict(r, pixels=pixels(image,
  console.log('PASS: flat device hotspots, control presets, feature switches, persistence, artwork edit/reset, grouped animation loops, five menu icons, named project saving, monochrome UI and narrow layout; no browser errors.');
  await browser.close();
 })().catch(error=>{console.error(error);process.exit(1)});
+
+async function checkShutdownSettings(page,editorPath){
+ const builds=[];
+ const buildRoute=async route=>{
+  builds.push(route.request().postDataJSON());
+  await route.fulfill({json:{id:'shutdown-check'}});
+ };
+ const jobRoute=route=>route.fulfill({json:{id:'shutdown-check',status:'ready',progress:100,
+  message:'Test ready',manifest:{assets:[],size:1}}});
+ await page.route('**/api/build',buildRoute);
+ await page.route('**/api/jobs/shutdown-check',jobRoute);
+ const button=name=>page.locator('[data-hotspot="'+name+'"]').click();
+ const key=page.locator('#shutdown-key'),toggle=page.locator('#shutdown-safeguard');
+ const double=page.locator('[data-binding=double]');
+ const hold=page.locator('[data-binding=hold]'),dialog=page.locator('#dialog');
+ const environment=name=>page.locator('[data-environment="'+name+'"]').click();
+ const run=async()=>{
+  await page.locator('#generate').click();
+  await page.locator('#build-upload').waitFor();
+  await dialog.locator('.close').click();
+ };
+ await button('power');
+ assert.equal(await key.inputValue(),'knob');
+ assert.equal(await toggle.count(),0);
+ await key.selectOption('select');
+ assert.deepEqual(await page.locator('[data-binding]').evaluateAll(rows=>rows.map(el=>el.dataset.binding)),['press','double','hold']);
+ assert.equal(await toggle.getAttribute('aria-checked'),'true');
+ assert.doesNotMatch(await page.locator('.shutdown-settings').textContent(),/\d/);
+ const actions={menu:'BACK',playback:'NEXT TRACK',scroll:'SCREEN ON / OFF',confirm:'CONFIRM'};
+ const doubles={menu:'SCREEN ON / OFF',playback:'ADD TO FAVORITE',scroll:'BACK',confirm:'NONE'};
+ for(const [env,value] of Object.entries(actions)){
+  await environment(env);
+  assert.equal(await hold.inputValue(),'NONE');
+  assert.equal(await double.inputValue(),'NONE');
+  assert.deepEqual(await double.locator('option').allTextContents(),await hold.locator('option').allTextContents());
+  await double.selectOption(doubles[env]);
+  await hold.selectOption(value);
+  await button('select');
+  assert.equal(await hold.isDisabled(),true);
+  assert.equal(await hold.inputValue(),'SHUTDOWN');
+  assert.equal(await hold.locator('option:checked').textContent(),'SHUTDOWN');
+  await button('power');
+  assert.equal(await hold.inputValue(),value);
+  assert.equal(await double.inputValue(),doubles[env]);
+ }
+ await toggle.focus();
+ await page.keyboard.press('Space');
+ assert.doesNotMatch(await dialog.locator('.shutdown-warning').textContent(),/\d/);
+ assert.ok(await page.locator('#keep-safeguard').evaluate(el=>el===document.activeElement));
+ await page.keyboard.press('Escape');
+ assert.equal(await toggle.getAttribute('aria-checked'),'true');
+ await toggle.click();
+ await page.locator('#keep-safeguard').click();
+ assert.equal(await toggle.getAttribute('aria-checked'),'true');
+ await toggle.click();
+ await page.locator('#disable-safeguard').click();
+ assert.equal(await toggle.getAttribute('aria-checked'),'false');
+ await page.evaluate(()=>window.snowydayFlushProject());
+ await run();
+ assert.deepEqual(builds[0].shutdownControl,{key:'select',safeguard:false,hold:actions});
+ assert.deepEqual(builds[0].powerDouble,doubles);
+ assert.equal(await page.locator('#upload').isEnabled(),true);
+ // Reopen through validation. Permission to remove the backup is never saved.
+ const validated=execFileSync('python',['-B','-c',
+  'import sys,json;sys.path.insert(0,sys.argv[1]);import firmware;print(json.dumps(firmware.validate_project(json.load(sys.stdin))))',editorPath],
+  {input:JSON.stringify(builds[0]),env:{...process.env,PYTHONIOENCODING:'utf-8'}});
+ await page.locator('#project-file').setInputFiles({name:'safety.snowyday',mimeType:'application/json',buffer:validated});
+ await page.waitForFunction(()=>document.querySelector('#toast').textContent==='Project opened.');
+ assert.equal(await page.locator('#upload').isDisabled(),true);
+ for(const [env,action] of Object.entries(doubles)){
+  await environment(env);
+  assert.equal(await double.inputValue(),action);
+  assert.equal(await hold.inputValue(),actions[env]);
+ }
+ await page.locator('#generate').click();
+ await page.locator('#keep-safeguard').click();
+ assert.equal(builds.length,1);
+ await page.locator('#generate').click();
+ await page.locator('#disable-safeguard').click();
+ await page.locator('#build-upload').waitFor();
+ await dialog.locator('.close').click();
+ assert.equal(builds.length,2);
+ for(const [id,gesture] of [['left','down_hold'],['right','up_hold']]){
+  await key.selectOption(id);
+  assert.equal(await toggle.getAttribute('aria-checked'),'true');
+  await button('select');
+  assert.equal(await hold.inputValue(),'BACK');
+  await button('rocker');
+  assert.deepEqual(await page.locator('[data-binding]:disabled').evaluateAll(nodes=>nodes.map(n=>n.dataset.binding)),[gesture]);
+  await button('power');
+ }
+ await key.selectOption('none');
+ await button('knob');
+ await page.locator('#generate').click();
+ await page.locator('#assign-shutdown').click();
+ assert.equal(builds.length,2);
+ assert.equal(await page.locator('#upload').isDisabled(),true);
+ assert.equal(await key.inputValue(),'none');
+ assert.equal(await key.getAttribute('aria-invalid'),'true');
+ await page.locator('[data-layout=original]').click();
+ assert.equal(await key.isDisabled(),true);
+ await run();
+ assert.equal(builds[2].features.controls,false);
+ await page.locator('[data-layout=custom]').click();
+ assert.equal(await key.inputValue(),'none');
+ await page.locator('#restore-bindings').click();
+ assert.equal(await key.inputValue(),'knob');
+ assert.equal(await hold.count(),0);
+ for(const env of Object.keys(doubles)){
+  await environment(env);
+  assert.equal(await double.inputValue(),'NONE');
+ }
+ await page.unroute('**/api/build',buildRoute);
+ await page.unroute('**/api/jobs/shutdown-check',jobRoute);
+}

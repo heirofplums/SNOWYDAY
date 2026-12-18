@@ -120,6 +120,8 @@ def pack_extra_frames(image, rows, extra, changes):
     base = section['offset']
     end = max(r['offset'] + r['size'] for r in rows[:240]) - base
     count = 240 + len(extra)
+    if count > 65535:
+        raise AnimationCapacityError('Animation directory exceeds the player image format.')
     header = bytearray(image.d[base:base+32])
     struct.pack_into('<I', header, 16, count)
     directory = bytearray()
@@ -172,7 +174,8 @@ def apply_shutdown(image, first, count, changes, frame_ms):
         changes.append(dict(kind='shutdown_animation',offset=offset,length=size))
 
 
-def apply_intro(image, rows, intro, changes, shutdown=(), rates=None):
+def apply_intro(image, rows, intro, changes, shutdown=(), rates=None, saver=()):
+    """Pack independent sequences into one directory and return the first saver ID."""
     rates = rates or {}
     frame_ms = round(1000 / rates.get('boot',40))
     extra = intro.get('frames',[])
@@ -180,13 +183,22 @@ def apply_intro(image, rows, intro, changes, shutdown=(), rates=None):
     replace = intro.get('replace',False)
     # A still (and an empty sequence) is compiled into native bitmap 1.
     shutdown=shutdown if len(shutdown)>1 else ()
-    if extra or shutdown:
-        pack_extra_frames(image,rows,[*extra,*shutdown],changes)
+    if extra or shutdown or saver:
+        pack_extra_frames(image,rows,[*extra,*shutdown,*saver],changes)
         install_mono_renderer(image,changes)
     if shutdown:
         apply_shutdown(image,240+len(extra),len(shutdown),changes,round(1000 / rates.get('shutdown',40)))
-    if not extra and not skip and not replace and not shutdown and 'boot' not in rates:
-        return
+    # The stock loop advances into ID 240 before repainting its last logo.
+    # Bound it to 239 even when the screensaver is the only new artwork.
+    if extra or skip or replace or shutdown or saver or 'boot' in rates:
+        apply_boot_loop(image, changes, intro, rates, frame_ms)
+    return 240+len(extra)+len(shutdown)
+
+
+def apply_boot_loop(image, changes, intro, rates, frame_ms):
+    extra = intro.get('frames',[])
+    skip = intro.get('skip',False)
+    replace = intro.get('replace',False)
 
     def patch(kind, address, data):
         off=image.patch(0,address,data)

@@ -1,3 +1,24 @@
+# SNOWYDAY v1.2.0
+
+- Added **Shuffle** as an optional main menu with a customizable icon.
+- Added **Home Menu** to choose which menu is selected at startup and when returning to the main menu.
+- Added **Album Artists** and **Recent Albums** to Media Library.
+- Added **Gapless Playback** and **Trim Silence** for supported audio formats.
+- Added **Screensaver** with customizable animations and brightness settings.
+- Added **Screen Softlock** to choose which controls remain active while the screen is off.
+- Added **Power Saving** with configurable decoder clocks, idle sleep and wheel polling.
+- Added **Auto Refresh** to rescan the selected music library after firmware updates and USB transfers.
+- Added customizable Power Button actions for single presses, double presses and holds.
+- Added **Shutdown Safeguard** and configurable shutdown button assignments.
+- Added default SNOWYDAY boot, shutdown and screensaver animations.
+- Improved media library refresh speed and startup performance.
+- Improved button navigation and screen rotation compatibility.
+- Improved multilingual support for newly added functions.
+- Improved icon and animation editing.
+- Fixed an issue where sequential playback could behave randomly after startup.
+- Improved project saving, firmware generation and USB transfer.
+- Additional UI improvements, bug fixes and system optimizations.
+
 # SNOWYDAY v1.1.0
 
 - Updated the firmware base to V3.0.0 with full SNOWYDAY feature integration.

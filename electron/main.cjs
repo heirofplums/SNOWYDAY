@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
 const { setTimeout: delay } = require('node:timers/promises');
+const { firmwareRequest, saveFirmware } = require('./firmware-download.cjs');
 
 const runtime = path.resolve(process.resourcesPath, '..', '..');
 const baseProfile = process.env.SNOWYDAY_HOME || path.join(process.env.LOCALAPPDATA || app.getPath('appData'), 'SNOWYDAY');
@@ -15,8 +16,9 @@ const builds = path.join(profile, 'SessionBuilds', randomUUID());
 const log = message => fs.appendFileSync(path.join(profile, 'companion.log'), message + '\n');
 const python = path.join(runtime, 'python', 'python.exe');
 const stockImage = path.join(runtime, 'firmware', 'ECHO NANO V3.0.0', 'NANOV300.IMG');
-const updateFilename = 'NANOV300.IMG';
 let win, worker, origin, token, stopping = false, canClose = false;
+let reopenRequested = false;
+let firmwareWrites = Promise.resolve();
 
 fs.mkdirSync(path.join(profile, 'Electron'), { recursive: true });
 app.setPath('userData', path.join(profile, 'Electron'));
@@ -57,24 +59,11 @@ function notify(message) {
   if (win && !win.isDestroyed()) win.webContents.send('studio:message', message);
 }
 
-// Keep the matching image and animation in one folder with their exact device names.
-const pairedDownloads = new Map();
-function reserveDownload(name, url) {
+// Project and artwork exports still use numbered copies.
+function reserveExport(name) {
   const directory = app.getPath('downloads');
   fs.mkdirSync(directory, { recursive: true });
-  const basename = path.win32.basename(name) || updateFilename;
-  const source = new URL(url);
-  if (source.searchParams.has('paired') && [updateFilename,'SNOWBOOT.BIN'].includes(basename)) {
-    const job = path.posix.dirname(source.pathname);
-    let folder = pairedDownloads.get(job);
-    if (!folder || !fs.existsSync(folder) || fs.existsSync(path.join(folder,basename))) {
-      folder = fs.mkdtempSync(path.join(directory,'SNOWYDAY-'));
-      pairedDownloads.set(job,folder);
-    }
-    const target=path.join(folder,basename);
-    fs.closeSync(fs.openSync(target,'wx'));
-    return target;
-  }
+  const basename = path.win32.basename(name) || 'SNOWYDAY';
   const { name: stem, ext } = path.parse(basename);
   for (let suffix = 0; ; suffix++) {
     const target = path.join(directory, suffix ? `${stem} (${suffix})${ext}` : stem + ext);
@@ -83,10 +72,6 @@ function reserveDownload(name, url) {
       return target;
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
-      if (basename.toUpperCase() === updateFilename) {
-        const folder = fs.mkdtempSync(path.join(directory, 'SNOWYDAY-'));
-        return path.join(folder, basename.toUpperCase());
-      }
     }
   }
 }
@@ -102,17 +87,42 @@ async function stopWorker() {
   fs.rmSync(builds, { recursive: true, force: true });
 }
 
+function focusStudio() {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+function cancelClose() {
+  stopping = false;
+  if (reopenRequested) focusStudio();
+  reopenRequested = false;
+}
+
 async function closeStudio(event) {
   if (canClose) return;
   event.preventDefault();
   if (stopping) return;
   stopping = true;
   try {
+    await firmwareWrites;
     if (origin && token && worker.exitCode === null) {
-      await Promise.race([
-        win.webContents.executeJavaScript('window.snowydayFlushProject?.()').catch(() => {}),
-        delay(2500),
-      ]);
+      // A long animation may still be writing when the window is closed.
+      // Wait for the final project snapshot before shutting down the worker.
+      try {
+        await win.webContents.executeJavaScript('window.snowydayFlushProject?.()');
+      } catch (error) {
+        log('Project save failed: ' + error.message);
+        const choice = await dialog.showMessageBox(win, {
+          type: 'warning', message: 'PROJECT COULD NOT BE SAVED',
+          buttons: ['KEEP EDITING', 'CLOSE WITHOUT SAVING'], defaultId: 0, cancelId: 0,
+        });
+        if (choice.response === 0) {
+          cancelClose();
+          return;
+        }
+      }
       const response = await fetch(origin + '/api/shutdown', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Snowyday-Token': token },
@@ -121,7 +131,7 @@ async function closeStudio(event) {
       });
       if (response.status === 409) {
         notify({ type: 'close-blocked' });
-        stopping = false;
+        cancelClose();
         return;
       }
     }
@@ -160,9 +170,24 @@ async function openStudio() {
   contents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   contents.session.setPermissionCheckHandler(() => false);
   contents.session.on('will-download', (event, item, source) => {
-    if (source !== contents) { event.preventDefault(); return; }
+    if (source !== contents || stopping) { event.preventDefault(); return; }
     try {
-      const destination = reserveDownload(item.getFilename(), item.getURL());
+      const request = firmwareRequest(origin, item.getURL());
+      if (request) {
+        // Chromium's choice of filename is irrelevant to an update. Only a
+        // verified build from this session may replace the fixed player names.
+        event.preventDefault();
+        firmwareWrites = firmwareWrites.then(async () => {
+          const result = await saveFirmware(request, builds, app.getPath('downloads'), log);
+          notify({ type: 'download-complete', ...result });
+        }).catch(error => {
+          log('Firmware download: ' + error.message);
+          const reason = ['EBUSY','EPERM','EACCES'].includes(error.code) ? 'locked' : 'failed';
+          notify({ type: 'download-failed', reason });
+        });
+        return;
+      }
+      const destination = reserveExport(item.getFilename());
       item.setSavePath(destination);
       item.once('done', (_, state) => {
         if (state !== 'completed') {
@@ -235,12 +260,14 @@ if (selfTest) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (!win) return;
-    if (win.isMinimized()) win.restore();
-    win.show();
-    win.focus();
+    // A window finishing its last save can still own the single-instance lock.
+    if (stopping) reopenRequested = true;
+    else focusStudio();
   });
-  app.on('window-all-closed', () => app.quit());
+  app.on('window-all-closed', () => {
+    if (reopenRequested) app.relaunch();
+    app.quit();
+  });
   app.whenReady().then(openStudio).catch(async error => {
     fs.writeFileSync(path.join(profile, 'startup-error.txt'), error.stack || String(error));
     if (startupTest) fs.writeFileSync(path.join(profile, 'startup-test.txt'), 'FAIL: ' + error.message);

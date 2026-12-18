@@ -20,8 +20,10 @@ from xml.etree import ElementTree
 from urllib.parse import urlparse
 import webbrowser
 
-from firmware import ROOT, REPO, STOCK, DEFAULT, Image, stock_image, asset_table, pixels, validate_project, project_hash, compose, audit, streams_boot
+from firmware import ROOT, REPO, STOCK, DEFAULT, SHUFFLE_ICON, Image, stock_image, asset_table, pixels, validate_project, require_shutdown, project_hash, compose, audit, streams_boot
 import uac_v3
+import screensaver
+from build_variant import DUAL_POWER_TEST, POWER_CONTROLS
 
 HERE = Path(__file__).resolve().parent
 WEB = HERE / 'web'
@@ -33,7 +35,8 @@ JOBS = {}
 UPLOAD_LOCK = threading.Lock()
 IMAGE = None
 ASSETS = None
-MAX_BODY = 3_000_000 + (65535 - 240) * 4112  # JSON budget for the firmware frame directory
+# A streamed boot and a separately edited saver can coexist in one project.
+MAX_BODY = 3_000_000 + 2 * (65535 - 240) * 4112
 PROJECT_LOCK = threading.Lock()
 UPDATE_FILENAME = 'NANOV300.IMG'
 
@@ -53,7 +56,7 @@ def saved_project():
     try:
         return validate_project(json.loads((DATA/'project.json').read_text(encoding='utf-8')))
     except (OSError, ValueError, TypeError):
-        return copy.deepcopy(DEFAULT)
+        return validate_project(copy.deepcopy(DEFAULT)) if POWER_CONTROLS else copy.deepcopy(DEFAULT)
 
 
 def save_project(value):
@@ -155,7 +158,7 @@ def build_job(job_id, project):
         digest = audit(stock, candidate, changes)
         candidate_path = output / 'candidate.bin'
         candidate_path.write_bytes(candidate.d)
-        update_job(job_id, message='Testing controls, menus, UAC and artwork in the ARM emulator', progress=45)
+        update_job(job_id, message='Testing playback modes, controls, menus, UAC and artwork', progress=45)
         env = dict(os.environ)
         env['PYTHONPATH'] = os.pathsep.join([str(ROOT / 'firmware/analysis/python-deps'), str(REPO)])
         run = subprocess.run([sys.executable, str(HERE / 'verify_candidate.py'), str(candidate_path), str(output / 'project.json')],
@@ -175,7 +178,33 @@ def build_job(job_id, project):
                         crc=f'{candidate.crc_stored():08x}', features=project['features'], configuration=project.get('configuration'), assets=list(project['assets']),
                         validation='Generated-image structural checks and selected native ARM behavior tests passed; hardware unverified.')
         from firmware import STOCK_HASH
-        manifest.update(filename=filename, sourceSha256=STOCK_HASH, uacLocation=uac_v3.location(project))
+        manifest.update(filename=filename, sourceSha256=STOCK_HASH, uacLocation=uac_v3.location(project),
+                        gaplessPlayback=project['gaplessPlayback'], trimSilence=project['trimSilence'],
+                        screensaver=project['screensaver'],
+                        screensaverBrightness=project['screensaverBrightness'],
+                        screensaverFrameCount=len(screensaver.frames_for(project)),
+                        screensaverFps=project.get('animationFps',{}).get('screensaver',screensaver.DEFAULT_FPS),
+                        powerSaving=project['powerSaving'],
+                        autoRefresh=project['autoRefresh'],refreshSource=project['refreshSource'],
+                        libraryScan='Buffered' if any(c['kind']=='library_scanner' for c in changes) else 'Original', shuffle=bool(project.get('configuration') and project['configuration']['menus'][5]['enabled']))
+        if DUAL_POWER_TEST:
+            manifest['dualPowerTest'] = True
+        else:
+            manifest['powerPress'] = project.get('powerPress', DEFAULT['powerPress']) if project['features']['controls'] else 'ORIGINAL'
+            manifest['powerDouble'] = project.get('powerDouble', DEFAULT['powerDouble']) if project['features']['controls'] else 'ORIGINAL'
+            manifest['screenSoftlock'] = project.get('screenSoftlock', DEFAULT['screenSoftlock']) if project['features']['controls'] else 'ORIGINAL'
+            manifest['shutdownControl'] = project.get('shutdownControl', DEFAULT['shutdownControl']) if project['features']['controls'] else 'ORIGINAL'
+            if project['features']['controls'] and manifest['configuration']:
+                from power_press import effective_bindings
+                config = manifest['configuration']
+                manifest['configuration'] = dict(config, bindings=effective_bindings(
+                    config['bindings'], manifest['shutdownControl']['key'], 'SHUTDOWN'))
+        if POWER_CONTROLS:
+            manifest['powerControls'] = project['powerControls'] if project['features']['controls'] else 'ORIGINAL'
+            if project['features']['controls'] and manifest['configuration']:
+                from power_controls import effective
+                config=manifest['configuration']
+                manifest['configuration']=dict(config, bindings=effective(config['bindings'],project['powerControls']))
         if external:
             manifest['externalBoot'] = external
         (output / 'manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
@@ -184,7 +213,10 @@ def build_job(job_id, project):
         temporary_counter=counter.with_suffix(f'.{job_id}.tmp')
         temporary_counter.write_text(date,encoding='ascii')
         temporary_counter.replace(counter)
-        update_job(job_id, status='ready', message='Firmware generated · tests passed', progress=100, manifest=manifest)
+        message = 'DUAL POWER TEST · HOLD SELECT FOR 3 S' if DUAL_POWER_TEST else 'Firmware generated · tests passed'
+        if POWER_CONTROLS:
+            message = 'POWER CONTROLS · TESTS PASSED' if project['features']['controls'] else 'ORIGINAL CONTROLS · TESTS PASSED'
+        update_job(job_id, status='ready', message=message, progress=100, manifest=manifest)
     except Exception as exc:
         update_job(job_id, status='failed', message=str(exc), progress=0)
 
@@ -215,35 +247,47 @@ def copy_verified(blob, target, backup_dir, digest, tag, filename=UPDATE_FILENAM
             temporary.unlink()
 
 
+def verified_output(job_id, manifest, filename):
+    """Only deliver the exact firmware and animation that passed this session's checks."""
+    blob = (OUTPUT / job_id / filename).read_bytes()
+    if filename == UPDATE_FILENAME:
+        if hashlib.sha256(blob).hexdigest() != manifest['sha256']:
+            raise ValueError('Generated image changed after validation. Generate again.')
+        image = Image(blob)
+        if image.crc_calc() != image.crc_stored() or not image.header_copy_ok():
+            raise ValueError('Generated image changed after validation. Generate again.')
+    elif filename == 'SNOWBOOT.BIN':
+        external = manifest.get('externalBoot')
+        if not external or hashlib.sha256(blob).hexdigest() != external['sha256']:
+            raise ValueError('Animation changed after validation. Generate again.')
+    return blob
+
+
 def upload(job_id, volume_id, acknowledged, project):
     if acknowledged is not True:
         raise ValueError('Identify the ECHO NANO internal storage and remove its TF card before upload.')
     with UPLOAD_LOCK:
         with LOCK:
             job = copy.deepcopy(JOBS.get(job_id, {}))
-        if job.get('status') != 'ready' or job['manifest']['projectHash'] != project_hash(validate_project(project)):
+        if job.get('status') != 'ready':
+            raise ValueError('Generate and test the current project before uploading.')
+        project = validate_project(project)
+        require_shutdown(project)
+        if job['manifest']['projectHash'] != project_hash(project):
             raise ValueError('Generate and test the current project before uploading.')
         volumes = usb_volumes()
         volume = next((v for v in volumes if v['id'] == volume_id), None)
         if not volume:
             raise ValueError('The selected USB storage disconnected or changed. Scan again.')
         filename = UPDATE_FILENAME
-        source = OUTPUT / job_id / filename
-        blob = source.read_bytes()
-        image = Image(blob)
-        if hashlib.sha256(blob).hexdigest() != job['manifest']['sha256'] or image.crc_calc() != image.crc_stored() or not image.header_copy_ok():
-            raise ValueError('Generated image changed after validation. Generate again.')
+        blob = verified_output(job_id, job['manifest'], filename)
         external = job['manifest'].get('externalBoot')
-        animation = b''
-        if external:
-            animation = (source.parent / 'SNOWBOOT.BIN').read_bytes()
-            if hashlib.sha256(animation).hexdigest() != external['sha256']:
-                raise ValueError('Animation changed after validation. Generate again.')
+        animation = verified_output(job_id, job['manifest'], 'SNOWBOOT.BIN') if external else b''
         if volume['free'] < len(blob) + len(animation) + 1024*1024:
             raise ValueError('Not enough free space on the selected player storage.')
         target = Path(volume['drive'] + '\\')
         if external:
-            copy_verified(animation, target, source.parent, external['sha256'], job_id, 'SNOWBOOT.BIN')
+            copy_verified(animation, target, OUTPUT/job_id, external['sha256'], job_id, 'SNOWBOOT.BIN')
         copy_verified(blob,target,OUTPUT/job_id,job['manifest']['sha256'],job_id,filename)
         if external:
             return dict(message='SNOWBOOT.BIN and NANOV300.IMG copied and verified. Safely eject, disconnect USB, and restart.')
@@ -279,7 +323,10 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/session':
                 return self.reply(dict(token=TOKEN))
             if path == '/api/state':
-                return self.reply(dict(token=TOKEN, project=saved_project(), desktop=bool(os.environ.get('SNOWYDAY_DESKTOP')), assets=[{k:v for k,v in a.items() if k not in ('offset','size')} for a in ASSETS]))
+                return self.reply(dict(token=TOKEN, shuffleIcon=SHUFFLE_ICON, dualPowerTest=DUAL_POWER_TEST, powerControls=POWER_CONTROLS,
+                    screensaverDefault=screensaver.default_frames(), project=saved_project(),
+                    desktop=bool(os.environ.get('SNOWYDAY_DESKTOP')),
+                    assets=[{k:v for k,v in a.items() if k not in ('offset','size')} for a in ASSETS]))
             if path.startswith('/api/assets/'):
                 index = int(path.rsplit('/', 1)[1])
                 if not 0 <= index < len(ASSETS):
@@ -303,7 +350,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not ready:
                     raise ValueError('Build is not ready')
                 name=parts[2]
-                return self.reply((OUTPUT / parts[1] / name).read_bytes(), content_type='application/octet-stream')
+                return self.reply(verified_output(parts[1], job['manifest'], name), content_type='application/octet-stream')
             relative = 'index.html' if path == '/' else path.lstrip('/')
             file = (WEB / relative).resolve()
             if not file.is_relative_to(WEB) or not file.is_file():
@@ -325,6 +372,7 @@ class Handler(BaseHTTPRequestHandler):
             path = urlparse(self.path).path
             if path == '/api/build':
                 project = validate_project(data)
+                require_shutdown(project)
                 with LOCK:
                     if any(j['status']=='building' for j in JOBS.values()):
                         return self.reply({'error':'A firmware build is already running'}, 409)

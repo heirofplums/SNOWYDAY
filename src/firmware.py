@@ -12,14 +12,47 @@ ROOT = Path(__file__).resolve().parents[1]
 REPO = Path(os.environ.get('SNOWYDAY_FIRMWARE_TOOLS') or ROOT / 'nanitecfw-main').resolve()
 sys.path[:0] = [str(REPO / 'tools'), str(ROOT / 'firmware/analysis/python-deps')]
 from rknano_fw import Image
+from build_variant import DUAL_POWER_TEST, POWER_CONTROLS
+import screensaver
 
 STOCK = Path(os.environ.get('SNOWYDAY_V3_IMAGE') or os.environ.get('SNOWYDAY_STOCK_IMAGE') or ROOT / 'firmware/ECHO NANO V3.0.0/NANOV300.IMG')
 STOCK_HASH = '5970e2653fc098c6e85601f1a5701140fe9c23c2e58a2d022af749c86e342780'
+POWER_OPTIONS = ('decoderClocks','idleSleep','wheelPolling')
+SHUTDOWN_KEYS = {'select': 0x40, 'left': 8, 'right': 4}
+SHUFFLE_ICON = ''.join(
+    '0' if c=='#' else '1'
+    for row in (
+        '....................',
+        '....................',
+        '...............#....',
+        '...............##...',
+        '...#####....######..',
+        '...######..######...',
+        '.......######..#....',
+        '........####........',
+        '.........##.........',
+        '........####...#....',
+        '.......######..##...',
+        '...######..#######..',
+        '...#####....#####...',
+        '...............#....',
+        '....................',
+        '....................',
+    ) for c in row)
 DEFAULT = {
     'schema': 1, 'name': 'MY ECHO NANO', 'accent': '#dedede',
     'features': {'controls': True, 'memory': True, 'hideFavorites': True,
                  'volumeDirection': True, 'shortLabel': True},
-    'assets': {}, 'uacInSettings': False,
+    'assets': {}, 'uacInSettings': False, 'gaplessPlayback': False, 'trimSilence': False,
+    'autoRefresh': False,
+    'screenSoftlock': dict(mode='standard', volume=True, playPause=True, tracks=False),
+    'powerPress': dict.fromkeys(('menu', 'playback', 'scroll', 'confirm'), 'SCREEN ON / OFF'),
+    'powerDouble': dict.fromkeys(('menu', 'playback', 'scroll', 'confirm'), 'NONE'),
+    'shutdownControl': dict(key='knob', safeguard=True,
+                            hold=dict.fromkeys(('menu','playback','scroll','confirm'), 'NONE')),
+    'screensaver': False, 'screensaverBrightness': screensaver.DEFAULT_BRIGHTNESS,
+    'refreshSource': 'tf',
+    'shuffleIcon': SHUFFLE_ICON, 'powerSaving':dict.fromkeys(POWER_OPTIONS,False),
 }
 
 
@@ -97,7 +130,7 @@ def validate_project(value):
     if any(type(v) is not bool for v in features.values()):
         raise ValueError('Function options must be on or off')
     if not features['controls'] and any(features[k] for k in ('memory', 'hideFavorites', 'volumeDirection')):
-        raise ValueError('Menu memory, Favorites removal and knob correction require the Custom control layout.')
+        raise ValueError('Tab memory, Favorites removal and knob correction require the Custom control layout.')
     assets = value.get('assets', {})
     if not isinstance(assets, dict) or len(assets) > 245:
         raise ValueError('Invalid artwork collection')
@@ -119,15 +152,49 @@ def validate_project(value):
     if type(value.get('uacInSettings', False)) is not bool:
         raise ValueError('UAC charging location must be on or off')
     result['uacInSettings'] = value.get('uacInSettings', False)
+    if type(value.get('gaplessPlayback', False)) is not bool:
+        raise ValueError('Gapless playback must be on or off')
+    result['gaplessPlayback'] = value.get('gaplessPlayback', False)
+    if type(value.get('trimSilence', False)) is not bool:
+        raise ValueError('Trim silence must be on or off')
+    result['trimSilence'] = value.get('trimSilence', False)
+    if type(value.get('screensaver', False)) is not bool:
+        raise ValueError('Screensaver must be on or off')
+    result['screensaver'] = value.get('screensaver', False)
+    brightness = value.get('screensaverBrightness', screensaver.DEFAULT_BRIGHTNESS)
+    if type(brightness) is not int or not 1 <= brightness <= 5:
+        raise ValueError('Screensaver brightness must be between 1 and 5.')
+    result['screensaverBrightness'] = brightness
+    softlock = value.get('screenSoftlock', DEFAULT['screenSoftlock'])
+    if (not isinstance(softlock, dict) or set(softlock) != set(DEFAULT['screenSoftlock'])
+            or softlock['mode'] not in ('standard', 'selected', 'wake')
+            or any(type(softlock[k]) is not bool for k in ('volume', 'playPause', 'tracks'))):
+        raise ValueError('Invalid Screen Softlock mode or action selection.')
+    result['screenSoftlock'] = dict(softlock)
+    if type(value.get('autoRefresh', False)) is not bool:
+        raise ValueError('Auto refresh must be on or off')
+    result['autoRefresh'] = value.get('autoRefresh', False)
+    if value.get('refreshSource','tf') not in ('tf','flash'):
+        raise ValueError('Choose TF card or internal storage for Auto Refresh')
+    result['refreshSource'] = value.get('refreshSource','tf')
+    power=value.get('powerSaving',{})
+    if not isinstance(power,dict) or set(power)-set(POWER_OPTIONS) or any(type(v) is not bool for v in power.values()):
+        raise ValueError('Invalid power saving options')
+    result['powerSaving']={key:power.get(key,False) for key in POWER_OPTIONS}
+    icon=value.get('shuffleIcon',SHUFFLE_ICON)
+    if not isinstance(icon,str) or len(icon)!=320 or set(icon)-{'0','1'}:
+        raise ValueError('Shuffle icon must be 20 by 16 pixels')
+    result['shuffleIcon']=icon
     rates=value.get('animationFps',{})
-    if not isinstance(rates,dict) or set(rates)-{'boot','shutdown'} or any(
+    animations = {'boot','shutdown','screensaver'}
+    if not isinstance(rates,dict) or set(rates)-animations or any(
         type(rate) not in (int,float) or not 1<=rate<=60 for rate in rates.values()
     ):
-        raise ValueError('Boot and Shutdown frame rates must be between 1 and 60 FPS.')
+        raise ValueError('Animation frame rates must be between 1 and 60 FPS.')
     if rates:
         result['animationFps']=dict(rates)
     presets=value.get('animationPresets', {})
-    if not isinstance(presets,dict) or set(presets)-{'boot','shutdown'}:
+    if not isinstance(presets,dict) or set(presets)-animations:
         raise ValueError('Unknown animation preset.')
     for key,preset in presets.items():
         if not isinstance(preset,dict) or set(preset)!={'effect','frames'}:
@@ -160,22 +227,57 @@ def validate_project(value):
         result['shutdownFrames']=list(shutdown)
     if len(frames)+len(result.get('shutdownFrames',[]))>65535-240:
         raise ValueError('Animation frame directory exceeds the player format')
+    if 'screensaverFrames' in value:
+        saver = value['screensaverFrames']
+        if (not isinstance(saver,list) or len(saver)>screensaver.MAX_FRAMES
+                or any(not isinstance(f,str) or len(f)!=4096 or set(f)-{'0','1'} for f in saver)):
+            raise ValueError('Invalid screensaver frames')
+        result['screensaverFrames'] = list(saver)
     config=value.get('configuration')
     if config is not None:
-        if not isinstance(config,dict) or not {'menus','bindings'}<=set(config) or set(config)-{'menus','bindings','order'}:
+        if not isinstance(config,dict) or not {'menus','bindings'}<=set(config) or set(config)-{'menus','bindings','order','home'}:
             raise ValueError('Invalid editor configuration')
-        order=config.get('order',list(range(5)))
-        if not isinstance(order,list) or len(order)!=5 or any(type(i) is not int for i in order) or sorted(order)!=list(range(5)):raise ValueError('Invalid menu order')
         menus=config['menus']
-        if not isinstance(menus,list) or len(menus)!=5:raise ValueError('Invalid menus')
-        for menu,count in zip(menus,(2,8,8,6,9)):
-            if not isinstance(menu,dict) or set(menu)!={'enabled','features'} or type(menu['enabled']) is not bool or not isinstance(menu['features'],list) or len(menu['features'])!=count or any(type(v) is not bool for v in menu['features']):raise ValueError('Invalid menu selection')
+        if not isinstance(menus,list) or len(menus) not in (5,6):
+            raise ValueError('Invalid menus')
+        order=config.get('order',list(range(len(menus))))
+        if (not isinstance(order,list) or any(type(i) is not int for i in order)
+                or sorted(order)!=list(range(len(menus)))):
+            raise ValueError('Invalid menu order')
+        for menu,counts in zip(menus,((2,),(8,10),(8,10),(6,7),(9,),(0,))):
+            if (not isinstance(menu,dict) or set(menu)!={'enabled','features'}
+                    or type(menu['enabled']) is not bool or not isinstance(menu['features'],list)
+                    or len(menu['features']) not in counts or any(type(v) is not bool for v in menu['features'])):
+                raise ValueError('Invalid menu selection')
+        if not any(menu['enabled'] for menu in menus):
+            raise ValueError('Keep at least one main menu enabled.')
+        if 'home' in config:
+            home = config['home']
+            if type(home) is not int or home not in order or not menus[home]['enabled']:
+                raise ValueError('Choose an enabled main menu as Home.')
+            # Home seeds the startup cursor even when the user explicitly
+            # re-enables remembering the last tab during a listening session.
         config=json.loads(json.dumps(config))
+        config['order']=list(order)
+        if len(menus)==5:
+            config['menus'].append(dict(enabled=False,features=[]))
+            config['order'].append(5)
+        for library in config['menus'][1:3]:
+            if len(library['features'])==8:
+                library['features'].extend([library['features'][2],False])
+        music = config['menus'][3]
+        if len(music['features']) == 6:  # pre-gapless project
+            music['features'].append(False)
+        if 'gaplessPlayback' not in value:
+            result['gaplessPlayback'] = music['enabled'] and music['features'][6]
+        if result['gaplessPlayback']:
+            music['enabled'] = True
+        music['features'][6] = result['gaplessPlayback']
         system = config['menus'][4]
         # Keep the historic checkbox index stable in saved projects.
         if 'uacInSettings' not in value and value.get('firmwareBase') != 'v3':
             result['uacInSettings'] = system['enabled'] and system['features'][2]
-        if result['uacInSettings']:
+        if result['uacInSettings'] or result['screensaver']:
             system['enabled'] = True
         system['features'][2] = result['uacInSettings']
         bindings=config['bindings']
@@ -189,14 +291,64 @@ def validate_project(value):
                 if not isinstance(env,dict) or set(env)!=set(DEFAULT_BINDINGS[control][name]):
                     raise ValueError('Invalid gesture assignments')
                 options = BEHAVIOR_OPTIONS | {'ADD TO FAVORITE'} if name == 'playback' else BEHAVIOR_OPTIONS
+                if control in ('select', 'rocker'):
+                    options = options | {'SCREEN ON / OFF'}
                 if any(not isinstance(v,str) or v not in options for v in env.values()):
                     raise ValueError('Invalid gesture assignments')
         result['configuration']=json.loads(json.dumps(config))
+    press = value.get('powerPress', DEFAULT['powerPress'])
+    if not isinstance(press, dict) or set(press) != set(DEFAULT['powerPress']):
+        raise ValueError('Invalid power press environments')
+    result['powerPress'] = {}
+    for env, action in press.items():
+        allowed = BEHAVIOR_OPTIONS | {'SCREEN ON / OFF'}
+        if env == 'playback':
+            allowed.add('ADD TO FAVORITE')
+        if not isinstance(action, str) or action not in allowed:
+            raise ValueError('Invalid power press action')
+        result['powerPress'][env] = 'SCREEN ON / OFF' if action == 'DEFAULT' else action
+    shutdown = value.get('shutdownControl', DEFAULT['shutdownControl'])
+    if (not isinstance(shutdown, dict) or set(shutdown) != {'key', 'safeguard', 'hold'}
+            or not isinstance(shutdown['key'], str)
+            or shutdown['key'] not in ('knob', 'none', *SHUTDOWN_KEYS)
+            or type(shutdown['safeguard']) is not bool
+            or (not shutdown['safeguard'] and shutdown['key'] not in SHUTDOWN_KEYS)):
+        raise ValueError('Invalid shutdown button or safeguard setting.')
+    doubles = value.get('powerDouble', DEFAULT['powerDouble'])
+    for label, actions in (('hold', shutdown['hold']), ('double press', doubles)):
+        if not isinstance(actions, dict) or set(actions) != set(DEFAULT['powerPress']):
+            raise ValueError(f'Invalid knob {label} environments.')
+        for env, action in actions.items():
+            allowed = (BEHAVIOR_OPTIONS - {'DEFAULT'}) | {'SCREEN ON / OFF'}
+            if env == 'playback':
+                allowed.add('ADD TO FAVORITE')
+            if not isinstance(action, str) or action not in allowed:
+                raise ValueError(f'Invalid knob {label} action.')
+    result['shutdownControl'] = dict(shutdown, hold=dict(shutdown['hold']))
+    result['powerDouble'] = dict(doubles)
+    if POWER_CONTROLS:
+        import power_controls
+        result['powerControls']=power_controls.validate(value.get('powerControls'), DEFAULT_BINDINGS, BEHAVIOR_OPTIONS)
     return result
+
+
+def require_shutdown(project):
+    """Allow unfinished projects to be saved, but never compile an unassigned hold."""
+    if not project['features']['controls']:
+        return
+    key = project['shutdownControl']['key']
+    if key == 'knob':
+        return
+    if key not in SHUTDOWN_KEYS:
+        raise ValueError('Assign a shutdown button in Buttons / Power before generating firmware.')
+    if DUAL_POWER_TEST:
+        raise ValueError('The experimental power profile cannot move the shutdown button.')
 
 
 def project_hash(project):
     build_settings={key:value for key,value in project.items() if key!='animationPresets'}
+    if DUAL_POWER_TEST:
+        build_settings['dualPowerTest'] = True
     return hashlib.sha256(json.dumps(build_settings, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
@@ -240,22 +392,42 @@ def streams_boot(changes):
 def compose(project):
     """Compile the entire project against one verified V3 image."""
     import uac_v3
-    from configuration import apply_menus, apply_library, apply_browser
+    from configuration import apply_menus, apply_browser
+    from library_v3 import install_scan, install_views
+    from playback_v3 import install_playback_mode, install_power, install_shuffle
     from control_configuration import apply_controls, install_controls
     project = validate_project(project)
+    require_shutdown(project)
     features = project['features']
     stock, image, changes = uac_v3.compose(project)
     callers, preprocess = [], []
+    stock_library = 'configuration' not in project and not features['controls']
     if 'configuration' not in project:
-        project['configuration'] = dict(order=list(range(5)), bindings=DEFAULT_BINDINGS,
-            menus=[dict(enabled=True, features=[True]*n) for n in (2,8,8,6,9)])
+        project['configuration'] = dict(order=list(range(6)), bindings=DEFAULT_BINDINGS,
+            menus=[dict(enabled=bool(n), features=[True]*n) for n in (2,10,10,6,9,0)])
     project['configuration']['menus'][4]['features'][2] = project['uacInSettings']
+    project['configuration']['menus'][3]['features'][6:] = [project['gaplessPlayback']]
+    if project['gaplessPlayback'] or project['trimSilence']:
+        from gapless_v3 import install
+        install(image, changes, project['gaplessPlayback'], project['trimSilence'])
     if features['controls']:
         callers, preprocess = install_controls(stock, image, project, changes)
     apply_menus(stock, image, project, changes)
-    apply_library(stock, image, project, changes)
+    if not stock_library:
+        install_scan(image, changes)
+        install_views(image, project, changes)
+        install_playback_mode(image, changes)
+    if project['autoRefresh']:
+        from library_v3 import install_auto_refresh
+        install_auto_refresh(image, changes, project['refreshSource'])
+    install_power(image, project, changes)
     apply_browser(stock, image, project, changes)
-    apply_controls(stock, image, project, changes, callers)
+    apply_controls(stock, image, project, changes, callers, power=project.get('powerControls'),
+                   press=None if DUAL_POWER_TEST else project['powerPress'])
+    if not stock_library or project['autoRefresh']:
+        from notice_v3 import install as install_notice_dismissal
+        install_notice_dismissal(image, changes)
+    install_shuffle(image, project, changes)
     if features['shortLabel']:
         found = []
         for sid in range(430):
@@ -277,24 +449,62 @@ def compose(project):
         image.d[row['offset']:row['offset']+row['size']] = data
         changes.append(dict(kind='bitmap', asset=int(key), offset=row['offset'], length=row['size']))
     from boot import apply_intro, AnimationCapacityError
-    def animations(selected):
-        apply_intro(image, rows, selected.get('intro',{}), changes, selected.get('shutdownFrames',[]),
-                    selected.get('animationFps',{}))
+    saver = screensaver.frames_for(project)
+    def pack_animations(selected):
+        rates = selected.get('animationFps',{})
+        intro = selected.get('intro',{})
+        try:
+            return apply_intro(image, rows, intro, changes, selected.get('shutdownFrames',[]), rates, saver)
+        except AnimationCapacityError:
+            if saver and not intro.get('frames'):
+                raise AnimationCapacityError('Screensaver and shutdown artwork exceed the player’s embedded storage. Reduce the number of unique frames.') from None
+            raise
     try:
-        animations(project)
+        first = pack_animations(project)
     except AnimationCapacityError:
         # The packer checks the complete directory before modifying the image.
-        # Keep shutdown embedded and stream only the oversized boot timeline.
+        # Keep shutdown and screensaver embedded. Stream the entire boot timeline.
         if not project.get('intro',{}).get('frames'):
             raise
         import external_boot
-        animations(external_boot.effective_project(project))
+        first = pack_animations(external_boot.effective_project(project))
         external_boot.install(image, changes)
+    if saver:
+        import saver_runtime
+        saver_runtime.install(image, changes, first, len(saver),
+                              project.get('animationFps',{}).get('screensaver',screensaver.DEFAULT_FPS),
+                              project['screensaverBrightness'],
+                              buffered=project['gaplessPlayback'] or project['trimSilence'])
+    if DUAL_POWER_TEST:
+        import dual_power_boot, dual_power_v3
+        key, defer = 0x40, False
+        if POWER_CONTROLS:
+            import power_controls
+            key, defer = power_controls.mode(project)
+        if key is not None:
+            dual_power_boot.install(image, changes, key)
+        dual_power_v3.install(image, changes, key, defer)
+    elif features['controls']:
+        import shutdown_scanner
+        shutdown = project['shutdownControl']
+        if shutdown['key'] == 'knob':
+            shutdown_scanner.match_knob_hold(image, changes)
+        else:
+            shutdown_scanner.install(image, changes, SHUTDOWN_KEYS[shutdown['key']], shutdown['safeguard'],
+                                     playback_back=shutdown['hold']['playback'] == 'BACK')
+        softlock = project['screenSoftlock']
+        if softlock['mode'] == 'selected' and softlock['volume']:
+            import softlock_volume
+            softlock_volume.install(image, changes, saver=bool(saver))
     return stock, image, changes, callers, preprocess
 
 
 def audit(stock, candidate, changes):
-    if len(stock.d) != len(candidate.d) or stock.modules != candidate.modules or stock.sections != candidate.sections:
+    from gapless_v3 import verify_layout
+    gapless = any(c['kind']=='gapless_menu' for c in changes)
+    trim = any(c['kind']=='gapless_trim_overlay' for c in changes)
+    if (len(stock.d) != len(candidate.d) or stock.sections != candidate.sections
+            or not verify_layout(stock, candidate, gapless, trim)):
         raise ValueError('Firmware size or resource/module layout changed')
     if not candidate.header_copy_ok() or candidate.crc_calc() != candidate.crc_stored():
         raise ValueError('Final header or CRC validation failed')

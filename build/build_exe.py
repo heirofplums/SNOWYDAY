@@ -159,8 +159,10 @@ def main():
     parser.add_argument('--nanite-dir',type=Path,default=Path(os.environ.get('SNOWYDAY_FIRMWARE_TOOLS') or ROOT/'nanitecfw-main'))
     parser.add_argument('--logo',type=Path,help='Original PNG wordmark for this build')
     parser.add_argument('--icon',type=Path,help='PNG for the Windows executable icon')
-    parser.add_argument('--output-name',help='EXE filename inside dist')
+    parser.add_argument('--output-name',help='EXE filename inside the output directory')
+    parser.add_argument('--dist-dir',type=Path,default=DIST,help='Local build output directory')
     args=parser.parse_args()
+    destination_dir=args.dist_dir.resolve()
     if not args.v3_image.is_file():
         parser.error('Provide the official ECHO NANO V3.0.0 image with --v3-image')
     app_package=ROOT/'electron'
@@ -170,7 +172,7 @@ def main():
     args.output_name=args.output_name or (f'{product}.Setup.{version}.exe' if args.makensis else 'SNOWYDAY-LATEST.exe')
     if Path(args.output_name).name != args.output_name or not args.output_name.lower().endswith('.exe'):
         raise ValueError('Output must be an EXE filename')
-    BUILD.mkdir(parents=True,exist_ok=True);DIST.mkdir(parents=True,exist_ok=True)
+    BUILD.mkdir(parents=True,exist_ok=True);destination_dir.mkdir(parents=True,exist_ok=True)
     electron=args.electron_dist/'electron.exe'
     if not electron.is_file() or not (args.electron_dist/'resources/default_app.asar').is_file():
         raise ValueError('Expected an extracted Electron distribution')
@@ -227,8 +229,16 @@ def main():
     add(stdlib,'python/python313.zip')
     for file in (args.python_home/'DLLs').iterdir():
         if file.suffix in ('.pyd','.dll') and not any(part in file.name.lower() for part in ('tk','tcl','_test')):add(file,'python/DLLs/'+file.name)
-    for name in ('server.py','firmware.py','boot.py','configuration.py','control_configuration.py','verify_configuration.py','verify_candidate.py','package_selftest.py','uac_v3.py','verify_uac.py','native_v3.py'):add(EDITOR/name,'editor/'+name)
-    for name in ('external_boot.py','verify_external_boot.py'):
+    for name in ('server.py','firmware.py','boot.py','configuration.py','control_configuration.py',
+                 'verify_configuration.py','verify_candidate.py','package_selftest.py',
+                 'uac_v3.py','verify_uac.py','native_v3.py','build_variant.py',
+                 'external_boot.py','verify_external_boot.py','screensaver.py',
+                 'saver_settings.py','saver_runtime.py','gapless_audio.py',
+                 'gapless_cue.py','gapless_flac.py','gapless_mp3.py',
+                 'gapless_codecs.py','gapless_v3.py','verify_gapless.py',
+                 'library_v3.py','library_text.py','player_text.py','playback_v3.py',
+                 'verify_music.py','notice_v3.py','power_press.py','shutdown_scanner.py',
+                 'softlock.py','softlock_volume.py','scan/symbols.py','scan/refresh.bin','scan/LICENSE'):
         add(EDITOR/name,'editor/'+name)
     tree(EDITOR/'web','editor/web')
     files.pop('editor/web/snowyday-logo.svg',None)
@@ -247,7 +257,7 @@ def main():
     add(notices,notices.name)
     license=args.nanite_dir/'LICENSE'
     if license.is_file():add(license,'nanitecfw-main/LICENSE')
-    output=DIST/args.output_name
+    output=destination_dir/args.output_name
     pth='.\npython313.zip\nDLLs\n../editor\n../nanitecfw-main\nimport site\n'
     if args.makensis:
         nsis_cache=args.makensis.resolve().parent
@@ -294,10 +304,11 @@ def main():
                   stockFirmware='bundled')
     manifest['longBootAnimations']='automatic'
     manifest['firmwareBase']='3.0.0'
+    manifest['version']=version
     if args.logo:manifest['logo']=dict(file=args.logo.name,sha256=hashlib.sha256(args.logo.read_bytes()).hexdigest())
     if args.icon:manifest['icon']=dict(file=args.icon.name,sha256=hashlib.sha256(args.icon.read_bytes()).hexdigest())
-    (DIST/(output.stem+'-manifest.json')).write_text(json.dumps(manifest,indent=2),encoding='utf-8')
-    dist_notices=DIST/notices.name
+    (destination_dir/(output.stem+'-manifest.json')).write_text(json.dumps(manifest,indent=2),encoding='utf-8')
+    dist_notices=destination_dir/notices.name
     if not args.makensis and (not dist_notices.exists() or dist_notices.read_bytes()!=notices.read_bytes()):
         shutil.copyfile(notices,dist_notices)
     print(json.dumps(manifest,indent=2),flush=True)

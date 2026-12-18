@@ -2,6 +2,7 @@
 import struct
 
 from firmware import Image, stock_image
+import player_text
 
 FILENAME = 'NANOV300.IMG'
 SYSTEM, TITLE = 0x123, 0x75
@@ -10,30 +11,7 @@ ORIGINAL = (0x124, 0x136, 0x143, 0x146, 0x15c, 0x15d, 0x15e, 0x15f, 0x160)
 WITH_UAC = ORIGINAL[:3] + (TITLE,) + ORIGINAL[3:]
 NONE = 0xffff
 HEADER = struct.Struct('<29H')
-# Existing localized title strings in the player's language-table order.
-TITLES = (
-    'UAC充电模式',
-    'UAC充電模式',
-    'UAC charging mode',
-    'UAC充電モード',
-    'UAC 충전 모드',
-    'Mode de charge UAC',
-    'UAC Lademodus',
-    'Modalità di ricarica UAC',
-    'Modo de carga UAC',
-    'Modo de carregamento UAC',
-    'Режим зарядки UAC',
-    'UAC laddningsläge',
-    'โหมดการชาร์จ UAC',
-    'Tryb ładowania UAC',
-    'UAC opladningstilstand',
-    'UAC oplaadmodus',
-    'UAC charging mode',
-    'UAC nabíjecí režim',
-    'UAC şarj modu',
-    'מצב טעינה UAC',
-    'وضع الشحن UAC',
-)
+TITLES = tuple(player_text.CHARGING[locale][0] for locale in player_text.LANGUAGES)
 
 
 def require(ok, reason):
@@ -60,6 +38,9 @@ def compose(project):
     stock = stock_image()
     image = Image(stock.d)
     changes = []
+    # Both UAC locations share the same strings. Apply them before gapless
+    # copies the folder-jump switch labels into its own submenu.
+    player_text.apply(image, changes)
     if not project.get('uacInSettings', False):
         return stock, image, changes
 
@@ -68,7 +49,7 @@ def compose(project):
             image.d[offset:offset + len(data)] = data
             changes.append(dict(kind=kind, offset=offset, length=len(data)))
 
-    for base, title in zip(languages(image), TITLES, strict=True):
+    for base in languages(image):
         def node(ident, **values):
             off = base + ident * 258
             fields = list(HEADER.unpack_from(image.d, off))
@@ -87,10 +68,8 @@ def compose(project):
             node(ident, parent=SYSTEM, position=pos,
                  prev=WITH_UAC[pos - 1] if pos else NONE,
                  next=WITH_UAC[pos + 1] if pos + 1 < len(WITH_UAC) else NONE)
-        # Reuse the generic UAC title slot. Keep the V3 mode names themselves.
+        # Retain the numeric mode IDs and firmware feedback routes.
         node(TITLE, children=MODES)
-        text = title.encode('utf-16-le').ljust(200,b'\0')
-        replace(base + TITLE * 258 + HEADER.size, text, 'uac_title')
         for pos, ident in enumerate(MODES):
             node(ident, parent=TITLE, position=pos, prev=ident - 1 if pos else NONE,
                  next=ident + 1 if pos < 2 else NONE)

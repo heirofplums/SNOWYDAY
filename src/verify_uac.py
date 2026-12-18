@@ -1,5 +1,6 @@
 """Exercise the generated V3 menu paths with the player's Thumb instructions."""
 import struct
+from player_text import LANGUAGES, shared_labels
 from uac_v3 import (HEADER, MODES, ORIGINAL, SYSTEM, TITLE, WITH_UAC, NONE,
                     languages, require, location)
 
@@ -12,7 +13,15 @@ def check_resources(image, project):
             (settings if sid == TITLE else not selected or selected[4]['features'][i])]
     if not project['features']['controls']:
         rows.insert(sum(sid in rows for sid in (0x124,0x136)),0x143)
-    for base in languages(image):
+    if project.get('screensaver'):
+        import saver_settings as saver
+        from player_text import SWITCHES
+        rows.insert(int(0x124 in rows), saver.TITLE)
+    for lang, base in enumerate(languages(image)):
+        for sid, label in shared_labels(lang).items():
+            off = image.lang_text(lang, sid)
+            require(image.d[off:off+200] == label.encode('utf-16-le').ljust(200, b'\0'),
+                    f'Incorrect {LANGUAGES[lang]} label at {sid:#x}')
         def header(sid):
             return HEADER.unpack_from(image.d, base + 258 * sid)
         def check_list(parent, ids):
@@ -29,6 +38,16 @@ def check_resources(image, project):
         check_list(SYSTEM, rows)
         if settings:
             check_list(TITLE, MODES)
+        if project.get('screensaver'):
+            check_list(saver.TITLE, (saver.MODE, saver.BRIGHTNESS))
+            check_list(saver.MODE, saver.SWITCH)
+            check_list(saver.BRIGHTNESS, saver.LEVELS)
+            ids = (saver.TITLE, saver.MODE, saver.BRIGHTNESS, *saver.SWITCH, *saver.LEVELS)
+            labels = (*saver.LABELS[lang], *SWITCHES[LANGUAGES[lang]], '1', '2', '3', '4', '5')
+            for sid, label in zip(ids, labels, strict=True):
+                off = image.lang_text(lang, sid)
+                require(image.d[off:off+200] == label.encode('utf-16-le').ljust(200, b'\0'),
+                        f'Incorrect {LANGUAGES[lang]} screen saver label at {sid:#x}')
 
 
 def native(image, settings):
@@ -117,7 +136,7 @@ def verify(image, project):
     check_resources(image, project)
     native(image, settings)
     return ('V3.0.0 / UAC charging / ' + location(project) +
-            '\nPASS  Settings hierarchy and labels in all 21 languages'
+            '\nPASS  Settings hierarchy, charging, music and switch labels in all 21 languages'
             '\nPASS  ARM USB DATA, DAC and double-press routing'
             '\nPASS  ARM settings selection and adjacent menus'
             '\nStorage, display and USB hardware have not been tested on a physical player.\n')

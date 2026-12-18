@@ -28,6 +28,35 @@ from verify_configuration import tests
 from control_configuration import SLOTS, RETIRED_BINS
 
 print(verify_uac.verify(candidate, project))
+if project['autoRefresh']:
+    import library_v3
+    print(library_v3.verify_usb_refresh(candidate, native, project))
+import verify_gapless
+print(verify_gapless.verify(candidate, project, native))
+from build_variant import DUAL_POWER_TEST, POWER_CONTROLS
+if DUAL_POWER_TEST:
+    import dual_power_boot, dual_power_v3
+    key, defer = 0x40, False
+    if POWER_CONTROLS:
+        import power_controls
+        key, defer = power_controls.mode(project)
+    if key is not None:
+        print(dual_power_boot.verify(candidate, native, key))
+    print(dual_power_v3.verify(candidate, native, key, defer))
+elif project['features']['controls'] and project['shutdownControl']['key'] != 'knob':
+    import shutdown_scanner
+    from firmware import SHUTDOWN_KEYS
+    shutdown = project['shutdownControl']
+    print(shutdown_scanner.verify(candidate, native, SHUTDOWN_KEYS[shutdown['key']], shutdown['safeguard']))
+else:
+    # Original keeps the factory scanner. Custom changes only the knob threshold.
+    from shutdown_scanner import POLL, END, KNOB_WINDOW, POWER_HOLD
+    off = stock.region(0, POLL)[0]
+    scanner = bytearray(stock.d[off:off+END-POLL])
+    if project['features']['controls']:
+        scanner[KNOB_WINDOW-POLL] = POWER_HOLD - 1
+    if candidate.d[off:off+END-POLL] != scanner:
+        raise ValueError('The shutdown handler does not match the selected layout.')
 
 
 class SelectedOptions(unittest.TestCase):
@@ -64,12 +93,19 @@ class SelectedOptions(unittest.TestCase):
 
 
 from firmware import streams_boot
+import verify_music
 suite = unittest.TestSuite()
+suite.addTests(verify_music.tests(native,candidate,project))
 if streams_boot(changes):
     import external_boot
     import verify_external_boot
     suite.addTests(verify_external_boot.tests(candidate, project, candidate_path.parent, native))
     project = external_boot.effective_project(project)
+import saver_runtime
+print(saver_runtime.verify(candidate,project,native))
+if any(change['kind'] == 'softlock_volume' for change in changes):
+    import softlock_volume
+    print(softlock_volume.verify(candidate, native, saver=project['screensaver']))
 suite.addTests(tests(native,candidate,project))
 if project['features']['controls']:
     suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(SelectedOptions))
