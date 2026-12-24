@@ -1,0 +1,13 @@
+{
+  "name": "snowyday",
+  "version": "2.0.0",
+  "private": true,
+  "scripts": {
+    "start": "node build/run.cjs start",
+    "dev": "node build/run.cjs dev",
+    "build:core": "node build/run.cjs core",
+    "build": "node build/run.cjs portable",
+    "dist": "node build/run.cjs all",
+    "test": "node build/run.cjs test"
+  }
+}

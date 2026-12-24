@@ -169,7 +169,7 @@ def main():
     app_info=json.loads((app_package/'package.json').read_text(encoding='utf-8'))
     product=app_info['productName']
     version=app_info['version']
-    args.output_name=args.output_name or (f'{product}.Setup.{version}.exe' if args.makensis else 'SNOWYDAY-LATEST.exe')
+    args.output_name=args.output_name or (f'{product}.Setup.{version}.exe' if args.makensis else f'{product}.Portable.{version}.exe')
     if Path(args.output_name).name != args.output_name or not args.output_name.lower().endswith('.exe'):
         raise ValueError('Output must be an EXE filename')
     BUILD.mkdir(parents=True,exist_ok=True);destination_dir.mkdir(parents=True,exist_ok=True)
@@ -229,7 +229,8 @@ def main():
     add(stdlib,'python/python313.zip')
     for file in (args.python_home/'DLLs').iterdir():
         if file.suffix in ('.pyd','.dll') and not any(part in file.name.lower() for part in ('tk','tcl','_test')):add(file,'python/DLLs/'+file.name)
-    for name in ('server.py','firmware.py','boot.py','configuration.py','control_configuration.py',
+    add(ROOT/'core/snowyday-core.exe','core/snowyday-core.exe')
+    for name in ('server.py','native_engine.py','menu_layout.py','firmware.py','boot.py','configuration.py','control_configuration.py',
                  'verify_configuration.py','verify_candidate.py','package_selftest.py',
                  'uac_v3.py','verify_uac.py','native_v3.py','build_variant.py',
                  'external_boot.py','verify_external_boot.py','screensaver.py',
@@ -304,6 +305,8 @@ def main():
                   stockFirmware='bundled')
     manifest['longBootAnimations']='automatic'
     manifest['firmwareBase']='3.0.0'
+    manifest['engine']='snowyday-core (C)'
+    manifest['engineSha256']=hashlib.sha256((ROOT/'core/snowyday-core.exe').read_bytes()).hexdigest()
     manifest['version']=version
     if args.logo:manifest['logo']=dict(file=args.logo.name,sha256=hashlib.sha256(args.logo.read_bytes()).hexdigest())
     if args.icon:manifest['icon']=dict(file=args.icon.name,sha256=hashlib.sha256(args.icon.read_bytes()).hexdigest())

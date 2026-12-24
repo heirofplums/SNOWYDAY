@@ -51,6 +51,7 @@ const iconPaths = {
  screen:'M2 4H22V18H2Z M8 22H16 M12 18V22 M6 8H10V12H6Z M14 8H18 M14 12H18',
  screensaver:'M2 5H22V19H2Z M7 12h1v1h-1Z M14 9h1v1h-1Z M17 14h1v1h-1Z',
  softlock:'M5 10H19V21H5Z M8 10V5H10V3H14V5H16V10 M12 14V17',
+ wideMenus:'M2 4H22V20H2Z M5 12H19 M8 9L5 12L8 15 M16 9L19 12L16 15',
  labels:'M2 4H22 M2 10H22 M2 17H10 M22 17H13 M17 13L13 17L17 21',
 };
 const icon = name => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${iconPaths[name] || iconPaths.select}"/></svg>`;
@@ -70,6 +71,7 @@ const sections = {energy:{title:'Power saving',icon:'energy'},gapless:{title:'Ga
  trim:{title:'Trim silence',icon:'trim'},
  screensaver:{title:'Screensaver',icon:'screensaver'},
  softlock:{title:'Screen softlock',icon:'softlock'},
+ wideMenus:{title:'Wide menus',icon:'wideMenus'},
  library:{title:'Media library', short:'Media library', control:'Volume rocker', icon:'library', tag:'04'},
  screen:{title:'Screen & artwork', short:'Screen & icons', control:'128 × 32 display', icon:'screen', tag:'05'},
  labels:{title:'Interface labels', short:'Interface labels', control:'128 × 32 display', icon:'labels', tag:'06'},
@@ -83,6 +85,7 @@ const features = {
  trimSilence:{name:'Trim silence',detail:'Preload the next track and trim silence.',section:'trim'},
  screensaver:{name:'Screensaver',detail:'Start on timeout or manual screen off.',section:'screensaver'},
  screenSoftlock:{name:'Screen softlock',detail:'Choose what works with the screen off.',section:'softlock'},
+ wideMenus:{name:sections.wideMenus.title,detail:'Hide side icons in scrolling menus.',section:'wideMenus'},
  shortLabel:{name:'Shorter screen label',detail:'Use “Always On” in the English screen timeout menu.',section:'labels'},
 };
 function toast(message) { clearTimeout(toastTimer); const notice=$('#toast');notice.textContent=message;notice.showPopover?.();notice.classList.add('visible');toastTimer=setTimeout(()=>{notice.classList.remove('visible');notice.hidePopover?.();},4200); }
@@ -198,6 +201,7 @@ function createFunctionCards(list) {
   ['screensaver',features.screensaver.name,features.screensaver.detail,'screensaver']
  ];
  if(!dualPowerTest)entries.push(['screenSoftlock',features.screenSoftlock.name,features.screenSoftlock.detail,'softlock']);
+ entries.push(['wideMenus',features.wideMenus.name,features.wideMenus.detail,features.wideMenus.section]);
  list.innerHTML=entries.map(([key,name,description,section])=>`<div class="function-item"><button class="function-name" data-function-detail="${section}">${icon(sections[section].icon)}<span><strong>${name}</strong><small>${description}</small></span></button><button class="toggle" role="switch" aria-label="${name}" data-feature-switch="${key}"></button></div>`).join('');
  $$('[data-function-detail]').forEach(button=>action(button,()=>choose(button.dataset.functionDetail,'functions')));
  $$('[data-feature-switch]').forEach(button=>action(button,()=>setFeature(button.dataset.featureSwitch,!featureEnabled(button.dataset.featureSwitch))));
@@ -227,9 +231,10 @@ const defaultSoftlock={mode:'standard',volume:true,playPause:true,tracks:false};
 // Keep the chosen mode while switching the feature off and on in the same project.
 const lastSoftlockMode=new WeakMap();
 const softlockMode=settings=>settings.mode==='standard'?lastSoftlockMode.get(settings)??'selected':settings.mode;
+const standaloneToggles=new Set(['autoRefresh','trimSilence','wideMenus']);
 function featureEnabled(key){
  if(key==='screenSoftlock')return project.features.controls&&(project.screenSoftlock??defaultSoftlock).mode!=='standard';
- if(key==='autoRefresh'||key==='trimSilence')return !!project[key];
+ if(standaloneToggles.has(key))return !!project[key];
  if(key==='powerSaving')return Object.keys(energyOptions).some(k=>project.powerSaving?.[k]);
  if(Object.hasOwn(energyOptions,key))return !!project.powerSaving?.[key];
  if(Object.hasOwn(menuFunctions,key))return !!project[key];return key==='skipIntro'?!!project.intro?.skip:project.features[key];}
@@ -248,7 +253,7 @@ function setFeature(key,enabled) {
   changed();renderInspector();animateSwitch(key,enabled);
   return;
  }
- if(key==='autoRefresh'||key==='trimSilence'){
+ if(standaloneToggles.has(key)){
   project[key]=enabled;
   changed();
   renderInspector();
@@ -316,6 +321,7 @@ function renderInspector() {
  if(selected==='uac')body=uacInspector();
  if(selected==='screensaver')body=screensaverControls()+'<button class="button" id="screensaver-art">EDIT SCREENSAVER</button>';
  if(selected==='softlock')body=softlockControls();
+ if(selected==='wideMenus')body=toggleRow('wideMenus',features.wideMenus.name,'Hide the left icon panel to show more text in scrolling menus.');
  if(selected==='trim')body=toggleRow('trimSilence',features.trimSilence.name.toUpperCase(),features.trimSilence.detail.toUpperCase());
  if(selected==='refresh')body=toggleRow('autoRefresh','AUTO REFRESH','RESCAN ON FIRST BOOT AFTER AN UPDATE AND WHEN USB STORAGE DISCONNECTS.')+
   '<div class="section-label">Music library source</div>'+

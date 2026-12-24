@@ -310,7 +310,7 @@ function python(source, input = {}) {
   assert.deepEqual(cards.map(card=>card.name),[
    'TAB MEMORY','SKIP INTRO','KNOB DIRECTION','SHORTER SCREEN LABEL',
    'GAPLESS PLAYBACK','TRIM SILENCE','UAC CHARGING MODE','POWER SAVING',
-   'AUTO REFRESH','SCREENSAVER','SCREEN SOFTLOCK'
+   'AUTO REFRESH','SCREENSAVER','SCREEN SOFTLOCK','WIDE MENUS'
   ]);
   for(const {name,description,fonts} of cards){
    assert.deepEqual(fonts,cards[0].fonts,name+' should match the other function cards');

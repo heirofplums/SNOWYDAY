@@ -44,7 +44,7 @@ DEFAULT = {
     'features': {'controls': True, 'memory': True, 'hideFavorites': True,
                  'volumeDirection': True, 'shortLabel': True},
     'assets': {}, 'uacInSettings': False, 'gaplessPlayback': False, 'trimSilence': False,
-    'autoRefresh': False,
+    'autoRefresh': False, 'wideMenus': False,
     'screenSoftlock': dict(mode='standard', volume=True, playPause=True, tracks=False),
     'powerPress': dict.fromkeys(('menu', 'playback', 'scroll', 'confirm'), 'SCREEN ON / OFF'),
     'powerDouble': dict.fromkeys(('menu', 'playback', 'scroll', 'confirm'), 'NONE'),
@@ -152,6 +152,9 @@ def validate_project(value):
     if type(value.get('uacInSettings', False)) is not bool:
         raise ValueError('UAC charging location must be on or off')
     result['uacInSettings'] = value.get('uacInSettings', False)
+    if type(value.get('wideMenus', False)) is not bool:
+        raise ValueError('Wide Menus must be on or off')
+    result['wideMenus'] = value.get('wideMenus', False)
     if type(value.get('gaplessPlayback', False)) is not bool:
         raise ValueError('Gapless playback must be on or off')
     result['gaplessPlayback'] = value.get('gaplessPlayback', False)
@@ -428,6 +431,9 @@ def compose(project):
         from notice_v3 import install as install_notice_dismissal
         install_notice_dismissal(image, changes)
     install_shuffle(image, project, changes)
+    if project['wideMenus']:
+        import menu_layout
+        menu_layout.install(image, changes)
     if features['shortLabel']:
         found = []
         for sid in range(430):

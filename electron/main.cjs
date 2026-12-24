@@ -8,8 +8,8 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { firmwareRequest, saveFirmware } = require('./firmware-download.cjs');
 
 const runtime = path.resolve(process.resourcesPath, '..', '..');
-const baseProfile = process.env.SNOWYDAY_HOME || path.join(process.env.LOCALAPPDATA || app.getPath('appData'), 'SNOWYDAY');
-const profile = baseProfile;
+// Both v2 packages share one profile and one instance lock, separate from v1.
+const profile = process.env.SNOWYDAY_V2_HOME || path.join(process.env.LOCALAPPDATA || app.getPath('appData'), 'SNOWYDAY 2');
 const selfTest = process.argv.includes('--self-test');
 const startupTest = process.argv.includes('--startup-test');
 const builds = path.join(profile, 'SessionBuilds', randomUUID());
@@ -20,9 +20,13 @@ let win, worker, origin, token, stopping = false, canClose = false;
 let reopenRequested = false;
 let firmwareWrites = Promise.resolve();
 
-fs.mkdirSync(path.join(profile, 'Electron'), { recursive: true });
-app.setPath('userData', path.join(profile, 'Electron'));
-app.setAppUserModelId('com.heirofplums.snowyday');
+const electronProfile = path.join(profile, 'Electron');
+fs.mkdirSync(path.join(electronProfile, 'Crashpad'), { recursive: true });
+app.setPath('userData', electronProfile);
+app.setPath('sessionData', electronProfile);
+app.setPath('crashDumps', path.join(electronProfile, 'Crashpad'));
+app.setAppLogsPath(path.join(electronProfile, 'logs'));
+app.setAppUserModelId('com.heirofplums.snowyday.v2');
 nativeTheme.themeSource = 'dark';
 
 function pythonOptions(outputDir) {
@@ -31,7 +35,7 @@ function pythonOptions(outputDir) {
     env: {
       ...process.env,
       SNOWYDAY_DATA_DIR: path.join(profile, 'data'),
-      SNOWYDAY_BASE_DATA_DIR: path.join(baseProfile, 'data'),
+      SNOWYDAY_BASE_DATA_DIR: path.join(profile, 'data'),
       SNOWYDAY_OUTPUT_DIR: outputDir,
       SNOWYDAY_DESKTOP: '1',
       SNOWYDAY_V3_IMAGE: stockImage,

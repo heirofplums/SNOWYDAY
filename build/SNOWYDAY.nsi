@@ -3,9 +3,13 @@ Unicode true
 !include "x64.nsh"
 !addplugindir /x86-unicode "${PLUGINS}"
 
-Name "SNOWYDAY"
+!define STUDIO "SNOWYDAY 2"
+!define STUDIO_DIR "$LOCALAPPDATA\Programs\${STUDIO}"
+!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${STUDIO}"
+
+Name "${STUDIO}"
 OutFile "${OUTPUT}"
-InstallDir "$LOCALAPPDATA\Programs\SNOWYDAY"
+InstallDir "${STUDIO_DIR}"
 RequestExecutionLevel user
 AutoCloseWindow true
 ShowInstDetails nevershow
@@ -15,7 +19,7 @@ SetCompressorDictSize 32
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "SNOWYDAY"
 VIAddVersionKey "CompanyName" "heirofplums"
-VIAddVersionKey "FileDescription" "SNOWYDAY Setup"
+VIAddVersionKey "FileDescription" "${STUDIO} Setup"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "2026 heirofplums"
@@ -28,18 +32,20 @@ VIAddVersionKey "LegalCopyright" "2026 heirofplums"
 !insertmacro MUI_LANGUAGE "English"
 
 Function .onInit
+  ; Never let /D redirect the close helper or payload over a v1 installation.
+  StrCpy $INSTDIR "${STUDIO_DIR}"
   ${IfNot} ${RunningX64}
     MessageBox MB_OK|MB_ICONSTOP "SNOWYDAY requires 64-bit Windows." /SD IDOK
     Abort
   ${EndIf}
-  System::Call 'kernel32::CreateMutexW(p 0, i 1, w "Local\SNOWYDAY-Setup") p .r0 ?e'
+  System::Call 'kernel32::CreateMutexW(p 0, i 1, w "Local\SNOWYDAY-2-Setup") p .r0 ?e'
   Pop $1
   StrCmp $1 183 0 +3
     SetErrorLevel 1
     Abort
 FunctionEnd
 
-Section "SNOWYDAY"
+Section "${STUDIO}"
   SetShellVarContext current
   SetDetailsPrint none
   InitPluginsDir
@@ -55,24 +61,24 @@ check_running:
 retry_close:
   ExecWait '"$PLUGINSDIR\CloseInstalledStudio.exe" "$INSTDIR\Studio\electron\SNOWYDAY.exe"' $0
   StrCmp $0 0 install_files
-  MessageBox MB_RETRYCANCEL|MB_ICONINFORMATION "Close SNOWYDAY to continue setup." /SD IDCANCEL IDRETRY retry_close
+  MessageBox MB_RETRYCANCEL|MB_ICONINFORMATION "Close ${STUDIO} to continue setup." /SD IDCANCEL IDRETRY retry_close
   SetErrorLevel 2
   Quit
 install_files:
   SetOverwrite on
   SetOutPath "$INSTDIR\Studio"
   File /r "${STAGING}\*"
-  WriteUninstaller "$INSTDIR\Uninstall SNOWYDAY.exe"
-  CreateShortcut "$SMPROGRAMS\SNOWYDAY.lnk" "$INSTDIR\Studio\electron\SNOWYDAY.exe"
-  CreateShortcut "$DESKTOP\SNOWYDAY.lnk" "$INSTDIR\Studio\electron\SNOWYDAY.exe"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\SNOWYDAY" "DisplayName" "SNOWYDAY"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\SNOWYDAY" "Publisher" "heirofplums"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\SNOWYDAY" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\SNOWYDAY" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\SNOWYDAY" "DisplayIcon" "$INSTDIR\Studio\electron\SNOWYDAY.exe"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\SNOWYDAY" "UninstallString" '"$INSTDIR\Uninstall SNOWYDAY.exe"'
-  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\SNOWYDAY" "NoModify" 1
-  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\SNOWYDAY" "NoRepair" 1
+  WriteUninstaller "$INSTDIR\Uninstall ${STUDIO}.exe"
+  CreateShortcut "$SMPROGRAMS\${STUDIO}.lnk" "$INSTDIR\Studio\electron\SNOWYDAY.exe"
+  CreateShortcut "$DESKTOP\${STUDIO}.lnk" "$INSTDIR\Studio\electron\SNOWYDAY.exe"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${STUDIO}"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "heirofplums"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\Studio\electron\SNOWYDAY.exe"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall ${STUDIO}.exe"'
+  WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
+  WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
 SectionEnd
 
 Function .onInstSuccess
@@ -82,12 +88,18 @@ Function .onInstSuccess
 finished:
 FunctionEnd
 
+Function un.onInit
+  ; Only remove files from this release's per-user directory.
+  StrCmp $INSTDIR "${STUDIO_DIR}" +2
+  Abort
+FunctionEnd
+
 Section "Uninstall"
   SetShellVarContext current
-  Delete "$SMPROGRAMS\SNOWYDAY.lnk"
-  Delete "$DESKTOP\SNOWYDAY.lnk"
+  Delete "$SMPROGRAMS\${STUDIO}.lnk"
+  Delete "$DESKTOP\${STUDIO}.lnk"
   RMDir /r "$INSTDIR\Studio"
-  Delete "$INSTDIR\Uninstall SNOWYDAY.exe"
+  Delete "$INSTDIR\Uninstall ${STUDIO}.exe"
   RMDir "$INSTDIR"
-  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\SNOWYDAY"
+  DeleteRegKey HKCU "${UNINSTALL_KEY}"
 SectionEnd

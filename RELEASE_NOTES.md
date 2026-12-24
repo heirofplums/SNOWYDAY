@@ -1,3 +1,10 @@
+# SNOWYDAY v2.0.0
+
+- Rewrote the firmware engine in C.
+- Reduced **Compile + Test** time by 43–46% in two test projects.
+- Added **Wide Menus** to hide the left icon panel and show more text in scrolling menus.
+- Added support for installing v2.0.0 alongside v1.2.0 with separate autosaves.
+
 # SNOWYDAY v1.2.0
 
 - Added **Shuffle** as an optional main menu with a customizable icon.

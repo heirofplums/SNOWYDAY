@@ -6,7 +6,7 @@
 
 Change Menu Layout. Give the volume buttons a different job while browsing. Draw a new menu icon, or add your own boot animation. Customize aesthetics to your taste.
 
-[SNOWYDAY v1.1.0 release notes](RELEASE_NOTES.md)
+[SNOWYDAY v2.0.0 release notes](RELEASE_NOTES.md)
 
 ## What you can change
 
@@ -33,6 +33,21 @@ Run the Windows x64 setup and launch **SNOWYDAY** from the Start menu or desktop
 A `.snowyday` file holds your settings and artwork. Open it again to change a frame or try another button layout. SNOWYDAY generates `NANOV300.IMG` for download or USB upload.
 
 Long boot animations work automatically. When a sequence exceeds the embedded capacity, SNOWYDAY generates `SNOWBOOT.BIN` alongside `NANOV300.IMG`. USB upload transfers and checks both files. For a manual transfer, put both files from the same build at the top level of internal storage. Keep `SNOWBOOT.BIN` there after updating.
+
+## Firmware build speed
+
+SNOWYDAY v2.0.0 generates firmware in C. In two test projects, **Compile + Test took about 5.5 seconds less** than in v1.2.0, with all checks enabled.
+
+| Task | Boot frames | v1.2.0 | v2.0.0 | Improvement |
+| --- | ---: | ---: | ---: | ---: |
+| Compile + Test | 30 | 11.87 s | 6.36 s | 46.4% less time |
+| Compile + Test | 6,702 | 12.83 s | 7.35 s | 42.7% less time |
+| Firmware generation alone | 30 | 3.83 s | 0.13 s | 29.3× faster |
+| Firmware generation alone | 6,702 | 3.60 s | 0.21 s | 17.5× faster |
+
+The independent Python and emulation checks still take about 6–7 seconds. These timings measure the editor on Windows. Playback speed on the ECHO NANO is unchanged.
+
+Each time is the median of three runs per project and version on the same Windows PC using the portable builds. Both versions produced byte-identical firmware images and, for the long animation, identical `SNOWBOOT.BIN` files.
 
 ## Building from source
 

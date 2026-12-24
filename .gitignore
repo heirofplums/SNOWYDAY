@@ -1,8 +1,16 @@
+/v1.2.0/
+/archive/
+/github/
+/projects/
+/video/
+/V2.0.0_UX.txt
+/AGENTS.md
 /design/
 /drafts/
 /demo/
 /dist/
 /.build/
+/.tools/
 /firmware/
 /nanitecfw-main/
 /src/.state/

@@ -55,7 +55,7 @@ print(json.dumps(dict(state=state, assets={r['id']: dict(r, pixels=pixels(image,
    return route.fulfill({path:path.join(editorPath,'web',name),contentType:types[name]});
   });
  }
- await page.goto(process.env.SNOWYDAY_TEST_URL || 'http://127.0.0.1:8765');
+ await page.goto(process.env.SNOWYDAY_TEST_URL || 'http://127.0.0.1:8766');
  await page.getByRole('heading',{name:'Select button',exact:true}).waitFor();
  await page.waitForFunction(()=>window.snowydayReady===true);
  assert.equal(await page.locator('#model').count(),0);

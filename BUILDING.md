@@ -1,8 +1,12 @@
-# Building SNOWYDAY
+# Building SNOWYDAY 2
+
+The desktop application calls `snowyday-core.exe` for firmware generation. The C engine compiles the menu tree, library views, control bindings, audio and power options, artwork, animation storage, update header and CRC. It also stages and verifies USB writes. The Python service validates saved projects, discovers volumes, runs an independent reconstruction and executes the ARM tests before making a build available. Missing or failed native builds stop the job.
+
+Both packages share the separate `SNOWYDAY 2` profile. The v1 update counter is read only to keep firmware dates increasing. Open existing projects from the folder button.
 
 Use Windows x64 and Python 3.13. For a source build, point the compiler to a local copy of the official ECHO NANO V3.0.0 `NANOV300.IMG`. The packaged app includes this image. [FiiO firmware downloads](https://www.fiio.com/newsinfo/1151351.html)
 
-The firmware compiler requires a compatible firmware-tool checkout containing `tools/rknano_fw.py` and `tools/build_controls_v8.py`.
+The build and verifier require a compatible firmware-tool checkout containing `tools/rknano_fw.py` and `tools/build_controls_v8.py`. Use Node.js and npm to run the build commands. The C toolchain is local to this checkout.
 
 ## Run the editor
 
@@ -10,22 +14,26 @@ Run these commands in PowerShell from the repository root.
 
 ```powershell
 python -m pip install --target firmware/analysis/python-deps -r requirements.txt
+python -m pip install --target .tools --no-deps --only-binary=:all: ziglang==0.13.0
 $env:SNOWYDAY_FIRMWARE_TOOLS = 'C:\path\to\compatible-firmware-tools'
 $env:SNOWYDAY_V3_IMAGE = 'C:\path\to\NANOV300.IMG'
-python src/server.py
+npm run build:core
+npm run dev
 ```
 
-The editor opens at `http://127.0.0.1:8765`. Build output goes to `firmware/generated/`.
+The development editor opens at `http://127.0.0.1:8766`. Build output goes to `firmware/generated/`. Run `npm start` for the packaged portable editor.
 
 ## Build the Windows installer
 
 Extract the official Electron 45.6.1 Windows x64 ZIP and use `makensis.exe` from the electron-builder NSIS cache. The build looks for `rcedit-x64.exe` in that cache or accepts it through `--rcedit`. [Electron 45.6.1](https://github.com/electron/electron/releases/tag/v45.6.1)
 
 ```powershell
-python build/build_exe.py --electron-dist 'C:\path\to\electron-win32-x64' --makensis 'C:\path\to\makensis.exe' --stock-image 'C:\path\to\NANOV300.IMG'
+$env:SNOWYDAY_ELECTRON_DIST = 'C:\path\to\electron-win32-x64'
+$env:SNOWYDAY_MAKENSIS = 'C:\path\to\makensis.exe'
+npm run dist
 ```
 
-The installer is written to `dist/SNOWYDAY.Setup.<version>.exe` with the supplied official V3.0.0 image for offline use. Omit `--makensis` and its path to build the portable `dist/SNOWYDAY-LATEST.exe`. Use `--dist-dir` to choose a different output directory.
+This builds the native compiler, portable app and installer in order. Run `npm run build` for just the compiler and portable app. Both packages include the local V3.0.0 image for offline use. The packaging scripts write only to this checkout's build and distribution directories.
 
 Both Windows builds run a required 6,702-frame animation test in the packaged runtime. The emulator checks every frame read from simulated storage against the expected display output.
 
@@ -54,12 +62,16 @@ $env:SNOWYDAY_OFFLINE = '1'
 node tests/ui-smoke.cjs
 node tests/ui-uac.cjs
 node tests/ui-library.cjs
+node tests/ui-wide-menus.cjs
 ```
+
+For compatibility checks, run `python tests/compare_v1.py v1.2.0/release-source/src projects` with the firmware paths set. This compares the image and the optional boot file at a fixed update date. Use the extracted runtime's `python/python.exe -B tests/check_long_projects.py` to exercise both long projects through the production build path. Set `SNOWYDAY_TEST_PROJECTS` if the files are outside `projects/`.
 
 ## Source layout
 
 - `assets/` contains the README screenshot and final branding.
 - `build/` contains the Windows packaging tools and NSIS installer script.
 - `electron/` contains the desktop host and preload bridge.
-- `src/` contains the editor, local server, and firmware compiler.
+- `core/` contains the Windows C compiler. The build assembles fixed V3 Thumb routines once with `build/freeze.py`. Per-project decisions and linking take place in C.
+- `src/` contains the editor, local server, Thumb sources and reference verifier.
 - `tests/` contains the UI, firmware, and host regression tests.

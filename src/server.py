@@ -20,7 +20,8 @@ from xml.etree import ElementTree
 from urllib.parse import urlparse
 import webbrowser
 
-from firmware import ROOT, REPO, STOCK, DEFAULT, SHUFFLE_ICON, Image, stock_image, asset_table, pixels, validate_project, require_shutdown, project_hash, compose, audit, streams_boot
+from firmware import ROOT, REPO, STOCK, DEFAULT, SHUFFLE_ICON, Image, stock_image, asset_table, pixels, validate_project, require_shutdown, project_hash
+import native_engine
 import uac_v3
 import screensaver
 from build_variant import DUAL_POWER_TEST, POWER_CONTROLS
@@ -123,24 +124,24 @@ def build_job(job_id, project):
         (output / 'project.json').write_text(json.dumps(project, indent=2), encoding='utf-8')
         filename = UPDATE_FILENAME
         update_job(job_id, message='Assembling selected functions and artwork', progress=15)
-        stock, candidate, changes, _, _ = compose(project)
-        external = None
-        if streams_boot(changes):
-            import external_boot
-            update_job(job_id, message='Packing the full boot animation into SNOWBOOT.BIN', progress=30)
-            external = external_boot.write_animation(project, output / external_boot.NAME)
+        stock = stock_image()
         # An updater ordering field, deliberately separate from the actual calendar date.
         # Order new updates after the last local release, even in a new profile.
         dates = [stock.date,'20261210']
         # Keep only the updater sequence across sessions, not the compiled
         # image. Clearing the session cache must not make the next update older.
         counter = Path(os.environ.get('SNOWYDAY_BASE_DATA_DIR', DATA)) / 'updater-date.txt'
-        try:
-            previous_date=counter.read_text().strip()
-            if len(previous_date)==8 and datetime.strptime(previous_date,'%Y%m%d').strftime('%Y%m%d')==previous_date:
-                dates.append(previous_date)
-        except (ValueError,OSError):
-            pass
+        # Read the last v1 update sequence without migrating or writing its profile.
+        counters = [counter]
+        if counter.parent.parent.name == 'SNOWYDAY 2':
+            counters.append(counter.parent.parent.with_name('SNOWYDAY')/'data'/'updater-date.txt')
+        for source in counters:
+            try:
+                previous_date=source.read_text().strip()
+                if len(previous_date)==8 and datetime.strptime(previous_date,'%Y%m%d').strftime('%Y%m%d')==previous_date:
+                    dates.append(previous_date)
+            except (ValueError,OSError):
+                pass
         for p in (ROOT / 'firmware').glob('*/NANOV[23]00.IMG'):
             try:
                 dates.append(Image(p.read_bytes()).date)
@@ -153,23 +154,30 @@ def build_job(job_id, project):
             except (ValueError, KeyError, OSError):
                 pass
         date = (datetime.strptime(max(dates), '%Y%m%d') + timedelta(days=1)).strftime('%Y%m%d')
-        candidate.set_date(date)
-        candidate.finalize()
-        digest = audit(stock, candidate, changes)
+        update_job(job_id, message='Compiling firmware and artwork in SNOWYDAY Core', progress=30)
+        report = native_engine.compile_project(project, output, date)
+        digest = report['sha256']
+        external = None
+        if report['frames']:
+            external = dict(file='SNOWBOOT.BIN', frames=report['frames'],
+                            bytes=(report['frames']+1)*512, sha256=report['bootSha256'])
         candidate_path = output / 'candidate.bin'
-        candidate_path.write_bytes(candidate.d)
         update_job(job_id, message='Testing playback modes, controls, menus, UAC and artwork', progress=45)
         env = dict(os.environ)
         env['PYTHONPATH'] = os.pathsep.join([str(ROOT / 'firmware/analysis/python-deps'), str(REPO)])
         run = subprocess.run([sys.executable, str(HERE / 'verify_candidate.py'), str(candidate_path), str(output / 'project.json')],
                              cwd=REPO, env=env, capture_output=True, text=True, timeout=180)
-        log = run.stdout + run.stderr
+        log = 'SNOWYDAY CORE 2.0.0 / C COMPILER\n' + run.stdout + run.stderr
         (output / 'TEST-RESULTS.txt').write_text(log, encoding='utf-8')
         if run.returncode:
             raise ValueError('Generated-image tests failed. No uploadable image was published.\n' + log[-3500:])
         update_job(job_id, message='Verifying readback, checksum and resource boundaries', progress=90)
-        written = Image(candidate_path.read_bytes())
-        if audit(stock, written, changes) != digest:
+        # verify_candidate independently reconstructed every byte and executed
+        # the ARM behavior checks. Revalidate the exact files before promotion.
+        native_engine.run('verify', candidate_path.resolve())
+        candidate = Image(candidate_path.read_bytes())
+        if (hashlib.sha256(candidate.d).hexdigest() != digest or candidate.date != date
+                or (external and native_engine.file_hash(output/external['file']) != external['sha256'])):
             raise ValueError('Written-image verification failed')
         final = output / filename
         candidate_path.rename(final)
@@ -179,6 +187,7 @@ def build_job(job_id, project):
                         validation='Generated-image structural checks and selected native ARM behavior tests passed; hardware unverified.')
         from firmware import STOCK_HASH
         manifest.update(filename=filename, sourceSha256=STOCK_HASH, uacLocation=uac_v3.location(project),
+                        engine='snowyday-core 2.0.0', wideMenus=project.get('wideMenus', False),
                         gaplessPlayback=project['gaplessPlayback'], trimSilence=project['trimSilence'],
                         screensaver=project['screensaver'],
                         screensaverBrightness=project['screensaverBrightness'],
@@ -186,7 +195,7 @@ def build_job(job_id, project):
                         screensaverFps=project.get('animationFps',{}).get('screensaver',screensaver.DEFAULT_FPS),
                         powerSaving=project['powerSaving'],
                         autoRefresh=project['autoRefresh'],refreshSource=project['refreshSource'],
-                        libraryScan='Buffered' if any(c['kind']=='library_scanner' for c in changes) else 'Original', shuffle=bool(project.get('configuration') and project['configuration']['menus'][5]['enabled']))
+                        libraryScan='Buffered' if 'configuration' in project or project['features']['controls'] else 'Original', shuffle=bool(project.get('configuration') and project['configuration']['menus'][5]['enabled']))
         if DUAL_POWER_TEST:
             manifest['dualPowerTest'] = True
         else:
@@ -232,19 +241,11 @@ def copy_verified(blob, target, backup_dir, digest, tag, filename=UPDATE_FILENAM
         if filename != UPDATE_FILENAME:
             backup = backup.with_name(f'previous-{secrets.token_hex(4)}-{filename}')
         shutil.copyfile(final, backup)
-    created=False
+    native_engine.run('stage', temporary.absolute(), digest, len(blob), data=blob)
     try:
-        with temporary.open('xb') as stream:
-            created=True
-            stream.write(blob)
-            stream.flush()
-            os.fsync(stream.fileno())
-        if hashlib.sha256(temporary.read_bytes()).hexdigest() != digest:
-            raise ValueError('USB readback verification failed')
         os.replace(temporary, final)
     finally:
-        if created and temporary.exists():
-            temporary.unlink()
+        temporary.unlink(missing_ok=True)
 
 
 def verified_output(job_id, manifest, filename):
@@ -403,7 +404,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     global IMAGE, ASSETS
     parser = argparse.ArgumentParser()
-    parser.add_argument('--port', type=int, default=8765)
+    parser.add_argument('--port', type=int, default=8766)
     parser.add_argument('--no-browser', action='store_true')
     args = parser.parse_args()
     IMAGE = stock_image()

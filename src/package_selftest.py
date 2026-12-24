@@ -5,7 +5,8 @@ import os
 import subprocess
 import sys
 import tempfile
-from firmware import DEFAULT, DEFAULT_BINDINGS, compose, audit, stock_image, asset_table, pixels, streams_boot
+from firmware import DEFAULT, DEFAULT_BINDINGS, validate_project, stock_image, asset_table, pixels
+import native_engine
 from build_variant import DUAL_POWER_TEST, POWER_CONTROLS
 
 print('Bundled interpreter:',sys.executable,flush=True)
@@ -26,6 +27,7 @@ configured['uacInSettings']=True
 configured['gaplessPlayback']=True
 configured['trimSilence']=True
 configured['autoRefresh']=True
+configured['wideMenus']=True
 configured['screensaver']=True
 configured['screensaverBrightness']=4
 configured['shuffleIcon']='0011'*80
@@ -68,22 +70,21 @@ long_intro['screensaverFrames'] = ['10'*2048,'11'*2048,'01'*2048]
 long_intro['animationFps']['screensaver'] = 15
 projects.append(long_intro)
 for project in projects:
-    stock,image,changes,_,_=compose(project)
-    if streams_boot(changes) != (project is long_intro):
-        raise RuntimeError('Expected automatic streaming only for the large timeline')
-    image.set_date('20261206');image.finalize();audit(stock,image,changes)
     with tempfile.TemporaryDirectory(dir=os.environ.get('SNOWYDAY_DATA_DIR') if Path(os.environ.get('SNOWYDAY_DATA_DIR','')).is_dir() else None) as directory:
         root=Path(directory)
-        (root/'candidate.bin').write_bytes(image.d)
+        report=native_engine.compile_project(validate_project(project),root,'20261206')
+        native_engine.run('verify',root/'candidate.bin')
+        if bool(report['frames']) != (project is long_intro):
+            raise RuntimeError('Expected automatic streaming only for the large timeline')
         (root/'project.json').write_text(json.dumps(project))
-        if streams_boot(changes):
-            import external_boot
-            meta=external_boot.write_animation(project, root / external_boot.NAME)
-            if meta['frames']!=6702 or meta['bytes']!=6703*512:
+        if report['frames']:
+            if report['frames']!=6702 or (root/'SNOWBOOT.BIN').stat().st_size!=6703*512:
                 raise RuntimeError('Incorrect SNOWBOOT.BIN length')
         run=subprocess.run([sys.executable,str(Path(__file__).with_name('verify_candidate.py')),str(root/'candidate.bin'),str(root/'project.json')],capture_output=True,text=True)
         print(run.stdout,flush=True);print(run.stderr,flush=True)
         if run.returncode:sys.exit(run.returncode)
+        if project.get('wideMenus') and 'PASS: wide scrolling menus' not in run.stdout:
+            raise RuntimeError('Missing Wide Menus checks')
         if project.get('autoRefresh') and 'PASS: USB storage refresh' not in run.stdout:
             raise RuntimeError('Missing USB disconnect and library refresh checks')
         if project['features']['controls'] and 'test_repeat_icon_preserves_scrolling_title' not in run.stderr:

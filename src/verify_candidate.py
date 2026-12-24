@@ -28,6 +28,10 @@ from verify_configuration import tests
 from control_configuration import SLOTS, RETIRED_BINS
 
 print(verify_uac.verify(candidate, project))
+if project['wideMenus']:
+    import menu_layout
+    menu_layout.verify(candidate)
+    print('PASS: wide scrolling menus')
 if project['autoRefresh']:
     import library_v3
     print(library_v3.verify_usb_refresh(candidate, native, project))
