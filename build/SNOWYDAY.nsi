@@ -1,11 +1,13 @@
 Unicode true
 !include "MUI2.nsh"
 !include "x64.nsh"
+!include "LogicLib.nsh"
 !addplugindir /x86-unicode "${PLUGINS}"
 
-!define STUDIO "SNOWYDAY 2"
-!define STUDIO_DIR "$LOCALAPPDATA\Programs\${STUDIO}"
-!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${STUDIO}"
+!define STUDIO "SNOWYDAY"
+!define PROFILE "SNOWYDAY 2"
+!define STUDIO_DIR "$LOCALAPPDATA\Programs\${PROFILE}"
+!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PROFILE}"
 
 Name "${STUDIO}"
 OutFile "${OUTPUT}"
@@ -45,6 +47,54 @@ Function .onInit
     Abort
 FunctionEnd
 
+!define CURRENT_EXE "$INSTDIR\Studio\electron\SNOWYDAY.exe"
+!define LEGACY_EXE "$LOCALAPPDATA\Programs\SNOWYDAY\Studio\electron\SNOWYDAY.exe"
+
+!macro CheckLink LINK EXE
+  StrCpy $0 1
+  ExecWait '"$PLUGINSDIR\CloseInstalledStudio.exe" --owns "${LINK}" "${EXE}"' $0
+!macroend
+
+!macro InstallLink DIR KEY
+  ; Preserve a previous v1 shortcut. Leave unrelated links alone.
+  StrCpy $1 1
+  ${If} ${FileExists} "${DIR}\${STUDIO}.lnk"
+    !insertmacro CheckLink "${DIR}\${STUDIO}.lnk" "${LEGACY_EXE}"
+    ${If} $0 == 0
+      System::Call 'kernel32::CopyFileW(w "${DIR}\${STUDIO}.lnk", w "$INSTDIR\previous-${KEY}.lnk", i 0) i .r1'
+    ${Else}
+      !insertmacro CheckLink "${DIR}\${STUDIO}.lnk" "${CURRENT_EXE}"
+      ${If} $0 != 0
+        StrCpy $1 0
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  ${If} $1 != 0
+    ClearErrors
+    CreateShortcut "${DIR}\${STUDIO}.lnk" "${CURRENT_EXE}"
+    ${IfNot} ${Errors}
+      !insertmacro CheckLink "${DIR}\${PROFILE}.lnk" "${CURRENT_EXE}"
+      ${If} $0 == 0
+        Delete "${DIR}\${PROFILE}.lnk"
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+!macro UninstallLink DIR KEY
+  !insertmacro CheckLink "${DIR}\${STUDIO}.lnk" "${CURRENT_EXE}"
+  ${If} $0 == 0
+    Delete "${DIR}\${STUDIO}.lnk"
+    ${If} ${FileExists} "${LEGACY_EXE}"
+      !insertmacro CheckLink "$INSTDIR\previous-${KEY}.lnk" "${LEGACY_EXE}"
+      ${If} $0 == 0
+        System::Call 'kernel32::CopyFileW(w "$INSTDIR\previous-${KEY}.lnk", w "${DIR}\${STUDIO}.lnk", i 1) i .r1'
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  Delete "$INSTDIR\previous-${KEY}.lnk"
+!macroend
+
 Section "${STUDIO}"
   SetShellVarContext current
   SetDetailsPrint none
@@ -69,8 +119,9 @@ install_files:
   SetOutPath "$INSTDIR\Studio"
   File /r "${STAGING}\*"
   WriteUninstaller "$INSTDIR\Uninstall ${STUDIO}.exe"
-  CreateShortcut "$SMPROGRAMS\${STUDIO}.lnk" "$INSTDIR\Studio\electron\SNOWYDAY.exe"
-  CreateShortcut "$DESKTOP\${STUDIO}.lnk" "$INSTDIR\Studio\electron\SNOWYDAY.exe"
+  Delete "$INSTDIR\Uninstall ${PROFILE}.exe"
+  !insertmacro InstallLink "$SMPROGRAMS" menu
+  !insertmacro InstallLink "$DESKTOP" desktop
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${STUDIO}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "heirofplums"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
@@ -96,8 +147,10 @@ FunctionEnd
 
 Section "Uninstall"
   SetShellVarContext current
-  Delete "$SMPROGRAMS\${STUDIO}.lnk"
-  Delete "$DESKTOP\${STUDIO}.lnk"
+  InitPluginsDir
+  File /oname=$PLUGINSDIR\CloseInstalledStudio.exe "${CLOSE_STUDIO}"
+  !insertmacro UninstallLink "$SMPROGRAMS" menu
+  !insertmacro UninstallLink "$DESKTOP" desktop
   RMDir /r "$INSTDIR\Studio"
   Delete "$INSTDIR\Uninstall ${STUDIO}.exe"
   RMDir "$INSTDIR"

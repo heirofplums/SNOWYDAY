@@ -1,4 +1,4 @@
-/* SNOWYDAY 2.0.0, Windows x64 native ECHO NANO compiler.
+/* SNOWYDAY 2.0.1, Windows x64 native ECHO NANO compiler.
  * Inputs describe the user's choices, never executable bytes or patch offsets.
  * Only the host can publish the candidate after independent ARM verification. */
 #define WIN32_LEAN_AND_MEAN
@@ -255,7 +255,7 @@ int wmain(int argc, wchar_t **argv) {
         verify(image, size);
         free(image);
     } else if (argc == 2 && wcscmp(argv[1], L"--version") == 0) {
-        puts("snowyday-core 2.0.0 SDC2");
+        puts("snowyday-core 2.0.1 SDC2");
     } else {
         fail("Usage: snowyday-core compile STOCK REQUEST YYYYMMDD | verify IMAGE | --version");
     }

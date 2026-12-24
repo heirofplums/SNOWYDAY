@@ -168,6 +168,12 @@ def main():
     app_package=ROOT/'electron'
     app_info=json.loads((app_package/'package.json').read_text(encoding='utf-8'))
     product=app_info['productName']
+    installer=(BUILD_SCRIPTS/'SNOWYDAY.nsi').read_text(encoding='utf-8')
+    if product != 'SNOWYDAY' or '!define STUDIO "SNOWYDAY"' not in installer.splitlines():
+        raise ValueError('The display name must always be SNOWYDAY.')
+    links=re.findall(r'^\s*CreateShortCut\s+"([^"]+)"',installer,re.I|re.M)
+    if links != [r'${DIR}\${STUDIO}.lnk']:
+        raise ValueError('The installer must create only SNOWYDAY shortcuts.')
     version=app_info['version']
     args.output_name=args.output_name or (f'{product}.Setup.{version}.exe' if args.makensis else f'{product}.Portable.{version}.exe')
     if Path(args.output_name).name != args.output_name or not args.output_name.lower().endswith('.exe'):

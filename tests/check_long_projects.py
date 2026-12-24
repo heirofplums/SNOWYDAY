@@ -35,7 +35,7 @@ for name,boot,shutdown in (('Boot-6528-previous',6528,60), ('Boot-6702',6702,30)
         raise RuntimeError(job['message'])
     folder = out/name
     log = (folder/'TEST-RESULTS.txt').read_text()
-    assert job['manifest']['engine'] == 'snowyday-core 2.0.0'
+    assert job['manifest']['engine'] == 'snowyday-core 2.0.1'
     if '--wide' in sys.argv:
         assert job['manifest']['wideMenus'] and 'PASS: wide scrolling menus' in log
     if '--gapless' in sys.argv:

@@ -1,3 +1,7 @@
+# SNOWYDAY v2.0.1
+
+- Fixed the desktop and Start menu shortcuts to display **SNOWYDAY** after installation and updates.
+
 # SNOWYDAY v2.0.0
 
 - Rewrote the firmware engine in C.

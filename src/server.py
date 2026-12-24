@@ -167,7 +167,7 @@ def build_job(job_id, project):
         env['PYTHONPATH'] = os.pathsep.join([str(ROOT / 'firmware/analysis/python-deps'), str(REPO)])
         run = subprocess.run([sys.executable, str(HERE / 'verify_candidate.py'), str(candidate_path), str(output / 'project.json')],
                              cwd=REPO, env=env, capture_output=True, text=True, timeout=180)
-        log = 'SNOWYDAY CORE 2.0.0 / C COMPILER\n' + run.stdout + run.stderr
+        log = 'SNOWYDAY CORE 2.0.1 / C COMPILER\n' + run.stdout + run.stderr
         (output / 'TEST-RESULTS.txt').write_text(log, encoding='utf-8')
         if run.returncode:
             raise ValueError('Generated-image tests failed. No uploadable image was published.\n' + log[-3500:])
@@ -187,7 +187,7 @@ def build_job(job_id, project):
                         validation='Generated-image structural checks and selected native ARM behavior tests passed; hardware unverified.')
         from firmware import STOCK_HASH
         manifest.update(filename=filename, sourceSha256=STOCK_HASH, uacLocation=uac_v3.location(project),
-                        engine='snowyday-core 2.0.0', wideMenus=project.get('wideMenus', False),
+                        engine='snowyday-core 2.0.1', wideMenus=project.get('wideMenus', False),
                         gaplessPlayback=project['gaplessPlayback'], trimSilence=project['trimSilence'],
                         screensaver=project['screensaver'],
                         screensaverBrightness=project['screensaverBrightness'],

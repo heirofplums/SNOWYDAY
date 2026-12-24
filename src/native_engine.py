@@ -85,7 +85,7 @@ def file_hash(path):
 
 def run(*args, cwd=None, data=None):
     if not CORE.is_file():
-        raise ValueError('SNOWYDAY 2 native compiler is missing. Build or reinstall this version.')
+        raise ValueError('SNOWYDAY native compiler is missing. Build or reinstall this version.')
     proc = subprocess.run([str(CORE), *map(str, args)], cwd=cwd,
                           creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
                           capture_output=True, input=data, timeout=180)

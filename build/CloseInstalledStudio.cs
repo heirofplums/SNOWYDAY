@@ -6,8 +6,26 @@ using System.Threading;
 
 internal static class CloseInstalledStudio
 {
+    // Only migrate links pointing to a known SNOWYDAY installation.
+    static int CheckLink(string link, string expected)
+    {
+        if (!File.Exists(link)) return 1;
+        try
+        {
+            Type shellType = Type.GetTypeFromProgID("WScript.Shell");
+            object shell = Activator.CreateInstance(shellType);
+            object shortcut = shellType.InvokeMember("CreateShortcut",
+                System.Reflection.BindingFlags.InvokeMethod, null, shell, new object[] { link });
+            string target = (string)shortcut.GetType().InvokeMember("TargetPath",
+                System.Reflection.BindingFlags.GetProperty, null, shortcut, null);
+            return String.Equals(target, expected, StringComparison.OrdinalIgnoreCase) ? 0 : 1;
+        }
+        catch (Exception) { return 1; }
+    }
+
     static int Main(string[] args)
     {
+        if (args.Length == 3 && args[0] == "--owns") return CheckLink(args[1], args[2]);
         if (args.Length != 1) return 1;
         string executable = Path.GetFullPath(args[0]);
         if (!File.Exists(executable)) return 0;

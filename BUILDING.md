@@ -1,4 +1,4 @@
-# Building SNOWYDAY 2
+# Building SNOWYDAY
 
 The desktop application calls `snowyday-core.exe` for firmware generation. The C engine compiles the menu tree, library views, control bindings, audio and power options, artwork, animation storage, update header and CRC. It also stages and verifies USB writes. The Python service validates saved projects, discovers volumes, runs an independent reconstruction and executes the ARM tests before making a build available. Missing or failed native builds stop the job.
 
