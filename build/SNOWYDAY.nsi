@@ -118,6 +118,15 @@ install_files:
   SetOverwrite on
   SetOutPath "$INSTDIR\Studio"
   File /r "${STAGING}\*"
+  ; Remove only the obsolete bundled runtime during a v2.0.x upgrade.
+  ${If} ${FileExists} "$INSTDIR\Studio\python\python313._pth"
+    RMDir /r "$INSTDIR\Studio\python"
+    RMDir /r "$INSTDIR\Studio\firmware\analysis\python-deps"
+    RMDir /r "$INSTDIR\Studio\nanitecfw-main"
+    RMDir /r "$INSTDIR\Studio\editor\scan"
+    RMDir /r "$INSTDIR\Studio\editor\__pycache__"
+    Delete "$INSTDIR\Studio\editor\*.py"
+  ${EndIf}
   WriteUninstaller "$INSTDIR\Uninstall ${STUDIO}.exe"
   Delete "$INSTDIR\Uninstall ${PROFILE}.exe"
   !insertmacro InstallLink "$SMPROGRAMS" menu

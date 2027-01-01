@@ -91,6 +91,9 @@ def run(*args, cwd=None, data=None):
                           capture_output=True, input=data, timeout=180)
     if proc.returncode == 17:
         raise FileExistsError('Staging file already exists.')
+    if (proc.returncode & 0xffffffff) == 0xc000001d:
+        raise ValueError('The compiler encountered an unsupported CPU instruction. '
+                         'Install the latest Windows x64 build of SNOWYDAY.')
     if proc.returncode:
         raise ValueError(proc.stderr.decode('utf-8', 'replace').strip() or f'Native compiler stopped ({proc.returncode}).')
     return proc.stdout.decode('utf-8')

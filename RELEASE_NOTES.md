@@ -1,3 +1,15 @@
+# SNOWYDAY v2.1.0
+
+- Moved project loading, firmware checks and USB device detection to C.
+- Fixed a firmware compilation crash on Windows PCs without AVX-512 support.
+- Added a clearer error message for unsupported CPU instructions.
+- Removed the Python requirement from the app and standard Windows builds.
+- Reduced **Compile + Test** time by 87–90% in two test projects.
+- Reduced memory use when loading long animations.
+- Added a recovery copy for unreadable autosaves.
+- Improved USB transfer verification and recovery.
+- Fixed the knob label to show the assigned actions.
+
 # SNOWYDAY v2.0.1
 
 - Fixed the desktop and Start menu shortcuts to display **SNOWYDAY** after installation and updates.

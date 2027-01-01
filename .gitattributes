@@ -1,2 +1,4 @@
 * text=auto
 src/web/style.css -linguist-generated
+core/v3/*.inc text eol=lf linguist-generated
+core/vendor/** linguist-vendored

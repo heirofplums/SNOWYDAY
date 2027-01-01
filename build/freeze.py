@@ -57,6 +57,23 @@ def freeze(name, stock, directory):
     print(f'{name}: {len(symbols)} objects, {sum(map(len, blobs)):,} bytes', flush=True)
 
 
+def language_checks(directory):
+    from player_text import LANGUAGES, shared_labels
+    from library_text import LABELS
+    rows = ['static const struct { unsigned lang, sid, mode; uint8_t text[200]; } localized[] = {']
+    for i in range(len(LANGUAGES)):
+        def add(sid, label, mode):
+            data = label.encode('utf-16-le')
+            assert 0 < len(data) <= 198
+            rows.append('    {%d,%d,%d,{%s}},' % (i, sid, mode, ','.join(map(str, data))))
+        for sid, text in shared_labels(i).items():
+            add(sid, text, 0)
+        for sid, values in LABELS.items():
+            add(sid, values[i], 1 if sid == 0x85 else 2)
+    rows.append('};')
+    (directory / 'labels.inc').write_text('\n'.join(rows) + '\n', encoding='ascii')
+
+
 if __name__ == '__main__':
     parts = ('features', 'controls', 'animations')
     parser = argparse.ArgumentParser()
@@ -65,5 +82,6 @@ if __name__ == '__main__':
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     stock = firmware.stock_image()
+    language_checks(args.out)
     for name in ([args.only] if args.only else parts):
         freeze(name, stock, args.out)

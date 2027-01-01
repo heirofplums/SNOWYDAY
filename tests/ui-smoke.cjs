@@ -320,6 +320,14 @@ print(json.dumps(dict(state=state, assets={r['id']: dict(r, pixels=pixels(image,
  await page.getByRole('tab',{name:'Buttons',exact:true}).click();
  await page.getByRole('button',{name:'Knob Previous / next track'}).click();
  await page.getByRole('heading',{name:'Rotary knob',exact:true}).waitFor();
+ await page.locator('[data-binding="counterclockwise"]').selectOption('VOLUME −');
+ await page.locator('[data-binding="clockwise"]').selectOption('VOLUME +');
+ assert.equal(await page.locator('.knob-label span').textContent(),'VOLUME − / VOLUME +');
+ await page.locator('[data-environment="scroll"]').click();
+ assert.equal(await page.locator('.knob-label span').textContent(),'PREVIOUS / NEXT');
+ await page.locator('[data-environment="playback"]').click();
+ await page.locator('[data-binding="counterclockwise"]').selectOption('PREVIOUS TRACK');
+ await page.locator('[data-binding="clockwise"]').selectOption('NEXT TRACK');
  await page.getByRole('button',{name:'Power Screen on / off'}).click();
  await page.getByRole('heading',{name:'Power button',exact:true}).waitFor();
  await page.getByRole('tab',{name:'Functions',exact:true}).click();

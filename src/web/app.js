@@ -1918,10 +1918,6 @@ function renderButtonLabels(){
  }
  const navigation=['PREVIOUS OPTION','NEXT OPTION','PREVIOUS / NEXT'];
  $('.rocker-label span').textContent=pair(rocker.down_press,rocker.up_press,...(playback?['VOLUME −','VOLUME +','VOLUME − / +']:navigation));
- if(!powerControls){
-  $('.knob-label span').textContent='Previous / next track';
-  return;
- }
  const knob=assignmentsFor('knob');
  $('.knob-label span').textContent=pair(knob.counterclockwise,knob.clockwise,...(playback?['PREVIOUS TRACK','NEXT TRACK','PREVIOUS / NEXT TRACK']:navigation));
 }

@@ -11,6 +11,17 @@ from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1] / "src"))
 import firmware
 import server
+import native_engine
+
+
+class CompilerError(unittest.TestCase):
+    def test_illegal_instruction_has_actionable_message(self):
+        with patch.object(native_engine.subprocess, 'run') as run:
+            for code in (0xc000001d, 0xc000001d - 2**32):
+                with self.subTest(code=code):
+                    run.return_value.returncode = code
+                    with self.assertRaisesRegex(ValueError, 'unsupported CPU instruction'):
+                        native_engine.run('--version')
 
 
 class ProjectValidation(unittest.TestCase):

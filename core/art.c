@@ -75,6 +75,18 @@ static int resources(const uint8_t *stock, size_t size, Resources *r) {
     return 1;
 }
 
+int art_inventory(const uint8_t *stock, size_t size, ArtDescriptor rows[245]) {
+    Resources r;
+    if (!stock || !rows || !resources(stock, size, &r)) return 0;
+    for (unsigned i=0; i<BITMAPS; ++i) {
+        const uint8_t *row = r.rows + ROW*i;
+        rows[i] = (ArtDescriptor){sd_u16(row), sd_u16(row+2), r.base+sd_u32(row+12), sd_u32(row+8)};
+    }
+    for (unsigned i=0; i<ICONS; ++i)
+        rows[BITMAPS+i] = (ArtDescriptor){20, 16, r.icon_offsets[i], ICON_SIZE};
+    return 1;
+}
+
 static int valid_pixels(const uint8_t *bits, size_t n) {
     for (size_t i = 0; i < n; ++i)
         if (bits[i] != '0' && bits[i] != '1')

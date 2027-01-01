@@ -4,6 +4,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
+typedef struct {
+    uint32_t width, height, offset, size;
+} ArtDescriptor;
+
+/* Enumerate the same verified stock resources used by art_compile(). */
+int art_inventory(const uint8_t *stock, size_t size, ArtDescriptor rows[245]);
+
 /* ART1 payload, all integers u32 little-endian.
  *   "ART1", n_assets, n_boot, n_shutdown, n_saver, boot_period_ms, flags
  *   n_assets records of (asset_id, pixel_count, pixels)

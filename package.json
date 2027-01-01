@@ -1,6 +1,6 @@
 {
   "name": "snowyday",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "private": true,
   "scripts": {
     "start": "node build/run.cjs start",
@@ -8,6 +8,8 @@
     "build:core": "node build/run.cjs core",
     "build": "node build/run.cjs portable",
     "dist": "node build/run.cjs all",
-    "test": "node build/run.cjs test"
+    "test": "node build/run.cjs test",
+    "test:reference": "node build/run.cjs reference",
+    "check:objects": "node build/run.cjs check-objects"
   }
 }

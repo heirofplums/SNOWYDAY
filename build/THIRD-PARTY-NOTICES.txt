@@ -1,18 +1,17 @@
 SNOWYDAY third-party notices
 
-Python 3.13: Python Software Foundation License. The complete license is
-included in the executable payload at python/LICENSE.txt.
+The native firmware service uses cJSON (MIT, licenses/cJSON.txt) and
+Capstone 5.0.9 (licenses/Capstone.txt).
 
-Capstone 5.0.9, Keystone 0.9.2 and Unicorn 2.1.4 are included with their
-installed distribution metadata and license files under
-firmware/analysis/python-deps. They are used by the firmware build and
-verification worker. Review their redistribution/source obligations before
-publishing a release.
+The firmware tests use Unicorn Engine 2.1.4, distributed under the GNU
+General Public License version 2. See licenses/Unicorn.txt.
+https://github.com/unicorn-engine/unicorn/tree/2.1.4
 
-The low-level firmware adapter reuses the local nanitecfw-main tools and test
-harness. Its original license, where present, is preserved in the payload.
-The official FiiO firmware image is included for this user's local firmware
-customization; this package has not been prepared as a public firmware mirror.
+The Microsoft Visual C++ 2015–2022 Runtime is included with the verifier.
+See licenses/Visual-C-Runtime.docx.
+https://visualstudio.microsoft.com/license-terms/vs2022-cruntime/
+
+The FiiO ECHO NANO V3.0.0 image is included for local firmware customization.
 
 Electron and Chromium are bundled. See electron/LICENSE and
 electron/LICENSES.chromium.html in the extracted application package.

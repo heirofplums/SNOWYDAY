@@ -1,7 +1,13 @@
-/* SNOWYDAY 2.0.1, Windows x64 native ECHO NANO compiler.
+/* SNOWYDAY 2.1.0, Windows x64 native ECHO NANO compiler.
  * Inputs describe the user's choices, never executable bytes or patch offsets.
  * Only the host can publish the candidate after independent ARM verification. */
 #define WIN32_LEAN_AND_MEAN
+/* Zig otherwise enables the build PC's CPU features even in the stock image check. */
+#if !defined(__x86_64__) || !defined(__SSE2__) || defined(__SSE3__) || defined(__AVX__) || \
+    defined(__AVX2__) || defined(__AVX512F__) || defined(__BMI__) || defined(__BMI2__) || \
+    defined(__POPCNT__) || defined(__LZCNT__) || defined(__AES__) || defined(__PCLMUL__)
+#error "Compile SNOWYDAY for baseline x64 with -target x86_64-windows.win10-gnu -mcpu=baseline"
+#endif
 #include <windows.h>
 #include <bcrypt.h>
 #include <fcntl.h>
@@ -10,6 +16,13 @@
 #include <stdlib.h>
 #include <wchar.h>
 #include "engine.h"
+#include "studio.h"
+#include "verify.h"
+#include "project.h"
+#include "power_check.h"
+#include "settings_check.h"
+#include "bounds_check.h"
+#include "playback_check.h"
 
 _Static_assert(sizeof(SDProject) == 482, "Unexpected project layout");
 static const char base_digest[] = "5970e2653fc098c6e85601f1a5701140fe9c23c2e58a2d022af749c86e342780";
@@ -61,7 +74,7 @@ static uint8_t *read_file(const wchar_t *path, size_t limit, size_t *length) {
     return bytes;
 }
 
-static void digest(const uint8_t *bytes, size_t n, char hex[65]) {
+void sd_digest(const uint8_t *bytes, size_t n, char hex[65]) {
     BCRYPT_ALG_HANDLE provider = NULL;
     uint8_t value[32];
     if (BCryptOpenAlgorithmProvider(&provider, BCRYPT_SHA256_ALGORITHM, NULL, 0) ||
@@ -198,20 +211,41 @@ static void stage(const wchar_t *path, const wchar_t *expected, const wchar_t *l
         fread(data, 1, n, stdin) != n || fgetc(stdin) != EOF || ferror(stdin))
         fail("Incomplete USB transfer request.");
     char hex[65];
-    digest(data, n, hex);
+    sd_digest(data, n, hex);
     for (int i = 0; i < 64; ++i)
         if (expected[i] != (wchar_t)hex[i]) fail("USB readback verification failed.");
     save(path, data, n);
     free(data);
 }
 
-static void compile(const wchar_t *source, const wchar_t *request, const wchar_t *date) {
-    size_t size, n;
-    char hash[65], boot_hash[65] = "";
-    uint8_t *stock = read_file(source, SD_IMAGE_SIZE, &size);
-    digest(stock, size, hash);
-    if (strcmp(hash, base_digest)) fail("Expected the verified ECHO NANO V3.0.0 image.");
-    verify(stock, size);
+uint8_t *sd_stock(const wchar_t *path){
+    size_t size; char hash[65];
+    uint8_t *base=read_file(path,SD_IMAGE_SIZE,&size);
+    sd_digest(base,size,hash);
+    if(strcmp(hash,base_digest))fail("Expected the verified ECHO NANO V3.0.0 image.");
+    verify(base,size);
+    return base;
+}
+
+/* All tests operate on the read-back image. A fault or nonzero exit leaves
+ * the session's previous verified build available and this candidate hidden. */
+static void validate(const uint8_t *base,uint8_t *candidate,const SDProject *p,
+                     const uint8_t *art,size_t len,const uint8_t *boot,size_t n,FILE *log){
+    fprintf(log,"SNOWYDAY CORE 2.1.0 / NATIVE CHECKS\nPASS: V3.0.0 base, image header, CRC and resource boundaries\n");
+    const char *error=sd_bounds_check(base,candidate,p,art,len,n,log);
+    if(!error)error=sd_settings_check(base,candidate,p,log);
+    if(!error)error=sd_verify_features(base,candidate,p,log);
+    if(!error)error=sd_power_check(base,candidate,p,log);
+    if(!error)error=sd_playback_check(base,candidate,p,log);
+    if(!error)error=sd_verify_runtime(base,candidate,p,art,len,boot,n,log);
+    if(error){fprintf(log,"FAIL: %s\n",error);fflush(log);fail(error);}
+    fputs("PASS: native checks completed. Device testing is separate.\n",log);
+    if(fflush(log)||ferror(log))fail("Unable to save test results.");
+}
+static void compile(const wchar_t *source, const wchar_t *request, const wchar_t *date, int certify) {
+    size_t size=SD_IMAGE_SIZE, n;
+    char hash[65], boot_hash[65] = "",request_hash[65];
+    uint8_t *stock=sd_stock(source);
     uint8_t *input = read_file(request, 544u * 1024u * 1024u, &n);
     if (n < sizeof(SDProject) + 28) fail("Truncated build request.");
     SDProject p;
@@ -227,26 +261,43 @@ static void compile(const wchar_t *source, const wchar_t *request, const wchar_t
     if (!error) error = art_compile(image, stock, size, art, n - sizeof(p), &result);
     if (!error) error = sd_animations(image, &p, art, &result, screen_action);
     if (error) fail(error);
-    free(input);
-    free(stock);
+    sd_digest(input,n,request_hash);
     date_header(image, date);
     verify(image, size);
-    digest(image, size, hash);
+    sd_digest(image, size, hash);
     if (result.sidecar_frames) {
         size_t bytes = ((size_t)result.sidecar_frames + 1)*512;
-        digest(result.sidecar, bytes, boot_hash);
+        sd_digest(result.sidecar, bytes, boot_hash);
         save(L"SNOWBOOT.BIN", result.sidecar, bytes);
     }
     save(L"candidate.bin", image, size);
-    printf("{\"sha256\":\"%s\",\"crc\":\"%08x\",\"frames\":%u,\"bootSha256\":\"%s\"}\n",
-           hash, (unsigned)sd_u32(image+size-4), (unsigned)result.sidecar_frames, boot_hash);
-    free(result.sidecar);
+    if(certify){
+        size_t actual=0,boot_size=0;
+        uint8_t *written=read_file(L"candidate.bin",size,&actual);
+        if(actual!=size || memcmp(image,written,size))fail("Unexpected firmware after write.");
+        uint8_t *boot=NULL;
+        if(result.sidecar_frames){
+            size_t expected=(result.sidecar_frames+1u)*512u;
+            boot=read_file(L"SNOWBOOT.BIN",expected,&boot_size);
+            if(boot_size!=expected || memcmp(result.sidecar,boot,boot_size))fail("Animation readback failed.");
+        }
+        FILE *log=_wfopen(L"TEST-RESULTS.txt",L"wb");
+        if(!log)fail("Cannot save test results.");
+        validate(stock,written,&p,art,n-sizeof p,boot,boot_size,log);
+        if(fclose(log))fail("Cannot close test results.");
+        free(written);free(boot);
+    }
+    free(result.sidecar);free(input);free(stock);
+    printf("{\"requestSha256\":\"%s\",\"sha256\":\"%s\",\"crc\":\"%08x\",\"frames\":%u,\"bootSha256\":\"%s\"}\n",
+           request_hash,hash, (unsigned)sd_u32(image+size-4), (unsigned)result.sidecar_frames, boot_hash);
     free(image);
 }
 
 int wmain(int argc, wchar_t **argv) {
-    if (argc == 5 && wcscmp(argv[1], L"compile") == 0) {
-        compile(argv[2], argv[3], argv[4]);
+    if(argc==2&&!wcscmp(argv[1],L"serve"))return sd_serve();
+    if(argc==2&&!wcscmp(argv[1],L"self-test"))return sd_selftest();
+    if (argc == 5 && (!wcscmp(argv[1], L"compile")||!wcscmp(argv[1], L"certify"))) {
+        compile(argv[2], argv[3], argv[4],!wcscmp(argv[1],L"certify"));
     } else if (argc == 5 && wcscmp(argv[1], L"stage") == 0) {
         stage(argv[2], argv[3], argv[4]);
     } else if (argc == 3 && wcscmp(argv[1], L"verify") == 0) {
@@ -255,9 +306,67 @@ int wmain(int argc, wchar_t **argv) {
         verify(image, size);
         free(image);
     } else if (argc == 2 && wcscmp(argv[1], L"--version") == 0) {
-        puts("snowyday-core 2.0.1 SDC2");
+        puts("snowyday-core 2.1.0 SDC2");
     } else {
-        fail("Usage: snowyday-core compile STOCK REQUEST YYYYMMDD | verify IMAGE | --version");
+        fail("Usage: snowyday-core serve | self-test | compile STOCK REQUEST YYYYMMDD | certify STOCK REQUEST YYYYMMDD | verify IMAGE | --version");
     }
+    return 0;
+}
+
+/* Packaging smoke tests run without a user profile, USB or project files. */
+static void test_case(const uint8_t *stock, unsigned count) {
+    char error[256]={0},bits[4097];
+    cJSON *raw=sd_defaults();
+    if(!raw)fail("Cannot create default project.");
+    cJSON *intro=cJSON_AddObjectToObject(raw,"intro");
+    cJSON *frames=cJSON_AddArrayToObject(intro,"frames");
+    cJSON *shutdown=cJSON_AddArrayToObject(raw,"shutdownFrames");
+    if(!frames||!shutdown||!cJSON_AddTrueToObject(intro,"replace")||
+       !cJSON_AddTrueToObject(intro,"knob")||!cJSON_AddTrueToObject(intro,"skip")||
+       !cJSON_AddStringToObject(intro,"key","SELECT"))fail("Cannot prepare animation test.");
+    memset(bits,'0',4096);bits[4096]=0;
+    for(unsigned i=0;i<count+3;i++){
+        for(unsigned j=0;j<16;j++)bits[j]=(i>>j&1)+'0';
+        if(!cJSON_AddItemToArray(i<count?frames:shutdown,cJSON_CreateString(bits)))fail("Cannot add test frame.");
+    }
+    if(count>3){
+        const char *flags[]={"gaplessPlayback","trimSilence","screensaver","wideMenus"};
+        for(unsigned i=0;i<4;i++)
+            if(!cJSON_ReplaceItemInObjectCaseSensitive(raw,flags[i],cJSON_CreateTrue()))fail("Test option failed.");
+    }
+    cJSON *project=sd_normalize(raw,error);
+    cJSON_Delete(raw);
+    if(!project)fail(error);
+    uint8_t *request=NULL;size_t length=0;
+    const char *err=sd_request(project,&request,&length);
+    cJSON_Delete(project);
+    if(err)fail(err);
+    SDProject p;memcpy(&p,request,sizeof p);
+    uint8_t *art=request+sizeof p,*image=malloc(SD_IMAGE_SIZE);
+    check_options(&p,art);
+    if(!image)fail("Cannot allocate test image.");
+    memcpy(image,stock,SD_IMAGE_SIZE);
+    int screen=0;
+    ArtResult result={0};
+    err=sd_features(image,&p,&screen);
+    if(!err)err=art_compile(image,stock,SD_IMAGE_SIZE,art,length-sizeof p,&result);
+    if(!err)err=sd_animations(image,&p,art,&result,screen);
+    if(err)fail(err);
+    date_header(image,L"20261231");
+    verify(image,SD_IMAGE_SIZE);
+    if(result.sidecar_frames!=(count>3?count:0))fail("Unexpected test boot frame count.");
+    validate(stock,image,&p,art,length-sizeof p,result.sidecar,
+             result.sidecar_frames?(count+1)*512:0,stdout);
+    printf("PASS: %u boot frames, 3 shutdown frames.\n",count);
+    free(request);free(result.sidecar);free(image);
+}
+int sd_selftest(void){
+    const wchar_t *source=_wgetenv(L"SNOWYDAY_V3_IMAGE");
+    if(!source)fail("Missing V3 firmware path.");
+    uint8_t *stock=sd_stock(source);
+    if(!sd_init_project(stock,SD_IMAGE_SIZE))fail("Cannot read asset inventory.");
+    test_case(stock,3);
+    test_case(stock,6702);
+    free(stock);
     return 0;
 }

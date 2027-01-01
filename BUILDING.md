@@ -1,61 +1,71 @@
 # Building SNOWYDAY
 
-The desktop application calls `snowyday-core.exe` for firmware generation. The C engine compiles the menu tree, library views, control bindings, audio and power options, artwork, animation storage, update header and CRC. It also stages and verifies USB writes. The Python service validates saved projects, discovers volumes, runs an independent reconstruction and executes the ARM tests before making a build available. Missing or failed native builds stop the job.
+The packaged editor runs offline. Electron hosts the JavaScript interface. The native C service reads projects, discovers USB volumes, compiles firmware, verifies builds and transfers files. A separate worker reads the output back and exercises the selected player routines in an ARM emulator.
 
-Both packages share the separate `SNOWYDAY 2` profile. The v1 update counter is read only to keep firmware dates increasing. Open existing projects from the folder button.
+The setup and portable app share the existing v2 autosave. The internal profile directory stays at `%LOCALAPPDATA%\SNOWYDAY 2` so v2.0.x users keep their work. The Windows display name is always **SNOWYDAY**. The v1 profile stays separate. Only the earlier update counter is read.
 
-Use Windows x64 and Python 3.13. For a source build, point the compiler to a local copy of the official ECHO NANO V3.0.0 `NANOV300.IMG`. The packaged app includes this image. [FiiO firmware downloads](https://www.fiio.com/newsinfo/1151351.html)
+## Windows build inputs
 
-The build and verifier require a compatible firmware-tool checkout containing `tools/rknano_fw.py` and `tools/build_controls_v8.py`. Use Node.js and npm to run the build commands. The C toolchain is local to this checkout.
+Use Windows x64 and Node.js 22 or later with npm. Run the commands below in PowerShell from this folder. The usual build, package and test commands run without Python.
 
-## Run the editor
+- **Compiler** — Use Zig 0.13.0 for Windows x64 at `.tools/ziglang/zig.exe` or set `SNOWYDAY_ZIG`.
+- **Native libraries** — Put the Unicorn 2.1.4 and Capstone 5.0.9 x64 headers and DLLs under `.tools/native` or point `SNOWYDAY_NATIVE_SDK` to the equivalent directory. Use the same vendor release for each library's headers and binary. The Windows x64 binary distributions include these files. Only the native files are used.
+- **Firmware** — Supply the official [FiiO ECHO NANO](https://www.fiio.com/newsinfo/1151351.html) V3.0.0 image under `firmware/ECHO NANO V3.0.0/NANOV300.IMG` or set `SNOWYDAY_V3_IMAGE`. The C service checks the base image before using it.
+- **Desktop** — Extract [Electron 45.6.1](https://github.com/electron/electron/releases/tag/v45.6.1) for Windows x64 into `.build/electron-v45.6.1-win32-x64` or set `SNOWYDAY_ELECTRON_DIST`. The Windows .NET Framework C# compiler builds the icon helper, portable launcher and installer helper.
+- **Packaging** — Supply `rcedit-x64.exe` and the electron-builder NSIS distribution with its matching SpiderBanner plug-in. The build looks in the local electron-builder cache. To override it, set `SNOWYDAY_RCEDIT` and `SNOWYDAY_MAKENSIS` to the two executables.
 
-Run these commands in PowerShell from the repository root.
+The native SDK directory has this layout. The Visual C++ x64 runtime can also be supplied through `SNOWYDAY_VC_RUNTIME` or the system installation.
+
+```text
+.tools/native/
+  unicorn/include/unicorn/unicorn.h
+  unicorn/lib/unicorn.dll
+  capstone/include/capstone/capstone.h
+  capstone/lib/capstone.dll
+  vcruntime140.dll
+```
+
+Keep the complete include directories. The headers listed above depend on other headers beside them.
+
+## Commands
+
+| Command | Result |
+| --- | --- |
+| `npm run build:core` | Build the native compiler and worker. |
+| `npm run dev` | Build the worker and launch the development editor. |
+| `npm test` | Run native self-tests, profile and download checks. |
+| `npm run build` | Build the portable EXE. |
+| `npm run dist` | Build the portable EXE and setup in `dist/`. |
+| `npm start` | Launch the packaged portable EXE. |
+
+The desktop starts its worker on a temporary loopback port. Builds live in the session folder and are removed on exit. Save the image and any matching boot file before closing the editor.
+
+The native service targets baseline Windows 10 x64. Keep `-target x86_64-windows.win10-gnu -mcpu=baseline` when changing the build. The reference suite checks the executable for CPU extensions. Set `SNOWYDAY_TEST_CORE` to the path of an extracted `snowyday-core.exe` and run `python -B tests/test_compiler_cpu.py` to check a specific package.
+
+Both packages use the same verified staging directory. The native tests cover a short embedded animation and a streamed 6,702-frame animation. When available, the service tests also compile `projects/Boot-6528-previous.snowyday` and `projects/Boot-6702.snowyday`. Set `SNOWYDAY_TEST_PROJECTS` to point at a separate project directory. The checks read back both downloaded files and compare every boot and shutdown pixel. They never write to an attached player.
+
+## Reference checks
+
+The fixed V3 Thumb routines and localization data are in `core/v3/`. The compiler selects and links the required routines for each project. Inputs to the firmware editor contain project settings and pixels. They cannot supply firmware code or addresses.
+
+Python 3.13 is optional for independent comparisons, regenerating fixed routines and running the older regression tests. Set `SNOWYDAY_FIRMWARE_TOOLS` to a compatible checkout with `tools/rknano_fw.py` and `tools/build_controls_v8.py`.
 
 ```powershell
 python -m pip install --target firmware/analysis/python-deps -r requirements.txt
-python -m pip install --target .tools --no-deps --only-binary=:all: ziglang==0.13.0
-$env:SNOWYDAY_FIRMWARE_TOOLS = 'C:\path\to\compatible-firmware-tools'
-$env:SNOWYDAY_V3_IMAGE = 'C:\path\to\NANOV300.IMG'
-npm run build:core
-npm run dev
+npm run check:objects
+npm run test:reference
 ```
 
-The development editor opens at `http://127.0.0.1:8766`. Build output goes to `firmware/generated/`. Run `npm start` for the packaged portable editor.
+The first check independently assembles the objects in `.build/reference-objects` and compares them with the checked-in tables. To update the tables after changing their Thumb sources, run `python -B build/freeze.py --out core/v3`, inspect the changes and repeat both test suites. The optional PDF artwork comparison needs `pdfplumber` and `firmware/analysis/echo-nano-manual.pdf`.
 
-## Build the Windows installer
-
-Extract the official Electron 45.6.1 Windows x64 ZIP and use `makensis.exe` from the electron-builder NSIS cache. The build looks for `rcedit-x64.exe` in that cache or accepts it through `--rcedit`. [Electron 45.6.1](https://github.com/electron/electron/releases/tag/v45.6.1)
+For extracted packages, run the tests below from the development computer. The first checks embedded and streamed playback, timing, artwork edits, project recovery, downloads and session boundaries. The second measures median time across three runs per version and project, and compares image and boot file hashes at matching updater dates.
 
 ```powershell
-$env:SNOWYDAY_ELECTRON_DIST = 'C:\path\to\electron-win32-x64'
-$env:SNOWYDAY_MAKENSIS = 'C:\path\to\makensis.exe'
-npm run dist
+python -B tests/native_packages.py PATH_TO_APP --require-projects --edge-cases
+python -B tests/benchmark_versions.py PATH_TO_V2_0_1 PATH_TO_V2_1_0 PATH_TO_PROJECTS
 ```
 
-This builds the native compiler, portable app and installer in order. Run `npm run build` for just the compiler and portable app. Both packages include the local V3.0.0 image for offline use. The packaging scripts write only to this checkout's build and distribution directories.
-
-Both Windows builds run a required 6,702-frame animation test in the packaged runtime. The emulator checks every frame read from simulated storage against the expected display output.
-
-## Rebuild the library scanner
-
-The editor and both Windows packages use the included `src/scan/refresh.bin` and `src/scan/symbols.py`. Only rebuild them when changing the scanner source. Use the `bin` directory of the GNU Arm Embedded Toolchain 7-2017-q4-major for Windows.
-
-```powershell
-python build/build_scan.py 'C:\path\to\gcc-arm-none-eabi-7-2017-q4-major-win32\bin'
-```
-
-## Run checks
-
-Run the firmware and host checks with the firmware image and tool checkout configured. The download tests use Node.js.
-
-```powershell
-python -m unittest discover -s tests
-python src/package_selftest.py
-node --test tests/firmware-download.cjs
-```
-
-For the offline UI tests, make Playwright available via `NODE_PATH` and set `SNOWYDAY_CHROME` to select a Chrome executable. The bitmap fixtures are generated from your local firmware image.
+The offline UI tests use Playwright and local Chrome. Set `NODE_PATH` and `SNOWYDAY_CHROME` as needed.
 
 ```powershell
 $env:SNOWYDAY_OFFLINE = '1'
@@ -65,13 +75,8 @@ node tests/ui-library.cjs
 node tests/ui-wide-menus.cjs
 ```
 
-For compatibility checks, run `python tests/compare_v1.py v1.2.0/release-source/src projects` with the firmware paths set. This compares the image and the optional boot file at a fixed update date. Use the extracted runtime's `python/python.exe -B tests/check_long_projects.py` to exercise both long projects through the production build path. Set `SNOWYDAY_TEST_PROJECTS` if the files are outside `projects/`.
+Only rebuild the library scanner when its source changes. Use the GNU Arm Embedded Toolchain 7-2017-q4-major for Windows, then regenerate the fixed routines.
 
-## Source layout
-
-- `assets/` contains the README screenshot and final branding.
-- `build/` contains the Windows packaging tools and NSIS installer script.
-- `electron/` contains the desktop host and preload bridge.
-- `core/` contains the Windows C compiler. The build assembles fixed V3 Thumb routines once with `build/freeze.py`. Per-project decisions and linking take place in C.
-- `src/` contains the editor, local server, Thumb sources and reference verifier.
-- `tests/` contains the UI, firmware, and host regression tests.
+```powershell
+python build/build_scan.py 'C:\path\to\gcc-arm-none-eabi-7-2017-q4-major-win32\bin'
+```

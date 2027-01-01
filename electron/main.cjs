@@ -7,15 +7,19 @@ const readline = require('node:readline');
 const { setTimeout: delay } = require('node:timers/promises');
 const { firmwareRequest, saveFirmware } = require('./firmware-download.cjs');
 
-const runtime = path.resolve(process.resourcesPath, '..', '..');
+const development = !app.isPackaged;
+const runtime = development ? path.resolve(__dirname, '..') : path.resolve(process.resourcesPath, '..', '..');
 // Both v2 packages share one profile and one instance lock, separate from v1.
 const profile = process.env.SNOWYDAY_V2_HOME || path.join(process.env.LOCALAPPDATA || app.getPath('appData'), 'SNOWYDAY 2');
 const selfTest = process.argv.includes('--self-test');
 const startupTest = process.argv.includes('--startup-test');
 const builds = path.join(profile, 'SessionBuilds', randomUUID());
 const log = message => fs.appendFileSync(path.join(profile, 'companion.log'), message + '\n');
-const python = path.join(runtime, 'python', 'python.exe');
-const stockImage = path.join(runtime, 'firmware', 'ECHO NANO V3.0.0', 'NANOV300.IMG');
+const core = path.join(runtime, 'core', 'snowyday-core.exe');
+const web = path.join(runtime, development ? '.build' : '', 'editor', 'web');
+const icon = path.join(development ? path.join(runtime, '.build') : __dirname, 'snowyday.ico');
+const stockImage = development && process.env.SNOWYDAY_V3_IMAGE ||
+  path.join(runtime, 'firmware', 'ECHO NANO V3.0.0', 'NANOV300.IMG');
 let win, worker, origin, token, stopping = false, canClose = false;
 let reopenRequested = false;
 let firmwareWrites = Promise.resolve();
@@ -29,26 +33,25 @@ app.setAppLogsPath(path.join(electronProfile, 'logs'));
 app.setAppUserModelId('com.heirofplums.snowyday.v2');
 nativeTheme.themeSource = 'dark';
 
-function pythonOptions(outputDir) {
+function workerOptions(outputDir) {
   return {
     cwd: runtime, windowsHide: true,
     env: {
       ...process.env,
       SNOWYDAY_DATA_DIR: path.join(profile, 'data'),
-      SNOWYDAY_BASE_DATA_DIR: path.join(profile, 'data'),
+      SNOWYDAY_PREVIOUS_DATA_DIR: path.basename(profile) === 'SNOWYDAY 2'
+        ? path.join(profile, '..', 'SNOWYDAY', 'data') : '',
       SNOWYDAY_OUTPUT_DIR: outputDir,
+      SNOWYDAY_WEB: web,
       SNOWYDAY_DESKTOP: '1',
       SNOWYDAY_V3_IMAGE: stockImage,
-      PYTHONIOENCODING: 'utf-8',
     },
   };
 }
 
 function startWorker() {
   return new Promise((resolve, reject) => {
-    worker = spawn(python,
-      [path.join(runtime, 'editor', 'server.py'), '--no-browser', '--port', '0'],
-      pythonOptions(builds));
+    worker = spawn(core, ['serve'], workerOptions(builds));
     worker.stderr.on('data', data => log(data.toString()));
     worker.once('error', reject);
     worker.once('exit', code => reject(new Error('Firmware companion exited with code ' + code)));
@@ -138,9 +141,21 @@ async function closeStudio(event) {
         cancelClose();
         return;
       }
+      if (!response.ok) throw new Error('Studio returned ' + response.status);
     }
   } catch (error) {
     log('Shutdown: ' + error.message);
+    // A timeout is not confirmation that the service finished writing USB
+    // files. Leave the active process and its recovery files intact.
+    if (worker && worker.exitCode === null && worker.signalCode === null) {
+      cancelClose();
+      await dialog.showMessageBox(win, {
+        type: 'warning', message: 'COULD NOT CONFIRM A SAFE CLOSE',
+        detail: 'WAIT FOR ANY TRANSFER TO FINISH AND TRY AGAIN.',
+        buttons: ['OK'],
+      });
+      return;
+    }
   }
   try { await stopWorker(); }
   catch (error) { log('Session cleanup: ' + error.message); }
@@ -159,7 +174,7 @@ async function openStudio() {
   win = new BrowserWindow({
     title: 'SNOWYDAY', width: 1460, height: 980, minWidth: 320, minHeight: 360,
     frame: false, show: !startupTest, backgroundColor: '#000000',
-    icon: path.join(__dirname, 'snowyday.ico'),
+    icon,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       sandbox: true, contextIsolation: true, nodeIntegration: false, devTools: false,
@@ -253,9 +268,8 @@ async function openStudio() {
 }
 
 if (selfTest) {
-  const result = spawnSync(python,
-    [path.join(runtime, 'editor', 'package_selftest.py')],
-    { ...pythonOptions(path.join(profile, 'Builds')), encoding: 'utf8', timeout: 180000 });
+  const result = spawnSync(core, ['self-test'],
+    { ...workerOptions(path.join(profile, 'Builds')), encoding: 'utf8', timeout: 240000 });
   fs.writeFileSync(path.join(profile, 'self-test.txt'),
     `Electron ${process.versions.electron}, Chromium ${process.versions.chrome}\n` +
     (result.stdout || '') + (result.stderr || '') + (result.error?.message || ''));

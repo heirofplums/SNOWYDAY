@@ -6,7 +6,7 @@
 
 Change Menu Layout. Give the volume buttons a different job while browsing. Draw a new menu icon, or add your own boot animation. Customize aesthetics to your taste.
 
-[SNOWYDAY v2.0.1 release notes](RELEASE_NOTES.md)
+[SNOWYDAY v2.1.0 release notes](RELEASE_NOTES.md)
 
 ## What you can change
 
@@ -36,18 +36,16 @@ Long boot animations work automatically. When a sequence exceeds the embedded ca
 
 ## Firmware build speed
 
-SNOWYDAY v2.0.0 generates firmware in C. In two test projects, **Compile + Test took about 5.5 seconds less** than in v1.2.0, with all checks enabled.
+In v2.1.0, the local service handles projects, firmware generation, verification and USB transfers in C. The desktop interface uses Electron and JavaScript. The app and standard Windows builds run without Python.
 
-| Task | Boot frames | v1.2.0 | v2.0.0 | Improvement |
-| --- | ---: | ---: | ---: | ---: |
-| Compile + Test | 30 | 11.87 s | 6.36 s | 46.4% less time |
-| Compile + Test | 6,702 | 12.83 s | 7.35 s | 42.7% less time |
-| Firmware generation alone | 30 | 3.83 s | 0.13 s | 29.3× faster |
-| Firmware generation alone | 6,702 | 3.60 s | 0.21 s | 17.5× faster |
+**Compile + Test** took 87–90% less time than in v2.0.1 on two saved projects.
 
-The independent Python and emulation checks still take about 6–7 seconds. These timings measure the editor on Windows. Playback speed on the ECHO NANO is unchanged.
+| Boot frames | v2.0.1 | v2.1.0 | Time saved |
+| ---: | ---: | ---: | ---: |
+| 30 | 5.72 s | 0.59 s | 89.6% |
+| 6,702 | 7.09 s | 0.91 s | 87.2% |
 
-Each time is the median of three runs per project and version on the same Windows PC using the portable builds. Both versions produced byte-identical firmware images and, for the long animation, identical `SNOWBOOT.BIN` files.
+Each time is the median of three runs on the same Windows PC, from submitting the project to receiving the verified build. Both portable versions produced identical `NANOV300.IMG` files for each project and identical `SNOWBOOT.BIN` files for the long animation. These times measure the editor only.
 
 ## Building from source
 
