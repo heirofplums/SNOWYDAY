@@ -6,7 +6,7 @@
 
 Change Menu Layout. Give the volume buttons a different job while browsing. Draw a new menu icon, or add your own boot animation. Customize aesthetics to your taste.
 
-[SNOWYDAY v2.1.0 release notes](RELEASE_NOTES.md)
+[SNOWYDAY v2.1.1 release notes](RELEASE_NOTES.md)
 
 ## What you can change
 

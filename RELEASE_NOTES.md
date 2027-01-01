@@ -1,3 +1,11 @@
+# SNOWYDAY v2.1.1
+
+- Improved **Gapless Playback** by preparing the next track earlier.
+- Added gapless transitions between 16-bit stereo WAV and FLAC tracks with matching sample rates.
+- Fixed an issue where MP3 files with multiple metadata tags could introduce additional silence.
+- Prioritized audio playback while loading track information and lyrics.
+- Improved recovery when the next track fails to load.
+
 # SNOWYDAY v2.1.0
 
 - Moved project loading, firmware checks and USB device detection to C.

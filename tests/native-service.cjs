@@ -80,6 +80,7 @@ async function build(ctx,project,profile,streamed) {
   assert.equal(m.engine,'snowyday-core '+require('../package.json').version);
   assert.deepEqual(await api('/download/'+id+'/manifest.json'),m);
   const log=await (await request('/download/'+id+'/TEST-RESULTS.txt')).text();
+  assert.ok(log.includes('SNOWYDAY CORE '+require('../package.json').version+' / NATIVE CHECKS'));
   assert.match(log,/PASS: native checks completed/);
   const downloads=path.join(profile,'downloads-'+id);
   const result=await saveFirmware({origin,id,name:streamed?bootName:imageName},builds,downloads,console.error);

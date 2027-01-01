@@ -2,6 +2,7 @@
 #include "engine.h"
 #include <stdio.h>
 #include <wchar.h>
+#define SD_VERSION "2.1.1"
 int sd_serve(void);
 int sd_selftest(void);
 void sd_digest(const uint8_t *bytes, size_t n, char hex[65]);

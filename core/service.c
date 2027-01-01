@@ -309,7 +309,7 @@ static int make_manifest(Job *j,cJSON *report,const char *date){
     cJSON *m=cJSON_CreateObject(), *raw=j->project;
     if(!m)return 0;
     STR(m,"id",j->id);STR(m,"name",strval(raw,"name"));STR(m,"created",when);STR(m,"updaterDate",date);
-    STR(m,"engine","snowyday-core 2.1.0");STR(m,"projectHash",j->settings_hash);
+    STR(m,"engine","snowyday-core " SD_VERSION);STR(m,"projectHash",j->settings_hash);
     STR(m,"filename","NANOV300.IMG");STR(m,"sha256",j->image_hash);NUM(m,"size",SD_IMAGE_SIZE);
     STR(m,"crc",strval(report,"crc"));char base[65];sd_digest(stock,SD_IMAGE_SIZE,base);STR(m,"sourceSha256",base);
     STR(m,"validation","Native firmware checks and selected ARM behavior tests passed. Hardware unverified.");

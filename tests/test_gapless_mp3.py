@@ -9,7 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from firmware import stock_image
 from unicorn import UC_HOOK_CODE, UC_MODE_MCLASS
 from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2,
-                               UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_SP)
+                               UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R7, UC_ARM_REG_PC,
+                               UC_ARM_REG_SP)
 import gapless_audio as gl
 import gapless_mp3 as mp
 import gapless_v3
@@ -17,14 +18,14 @@ import native_v3 as native
 
 
 def tag(identifier=b'Info', encoder=b'LAME3.100', delay=576, padding=1584,
-        frames=155, size=65200, flags=15, side=0):
+        frames=155, size=65200, flags=15, side=0, encoder_size=None):
     data = bytearray(192)
     data[:4] = bytes.fromhex('fffb9000')
     data[4] = side
     struct.pack_into('>4sIII', data, 36, identifier, flags, frames, size)
     data[156:165] = encoder
     data[177:180] = ((delay << 12) | padding).to_bytes(3, 'big')
-    struct.pack_into('>I', data, 184, size)
+    struct.pack_into('>I', data, 184, size if encoder_size is None else encoder_size)
     crc = 0
     for byte in data[:190]:
         crc ^= byte
@@ -32,6 +33,15 @@ def tag(identifier=b'Info', encoder=b'LAME3.100', delay=576, padding=1584,
             crc = (crc >> 1) ^ (0xa001 if crc & 1 else 0)
     struct.pack_into('>H', data, 190, crc)
     return bytes(data)
+
+
+def ape(payload=0, *, header=False, id3v1=False, version=2000, flags=0, size=None):
+    def record(bits):
+        return struct.pack('<8sIIIIQ', b'APETAGEX', version,
+                           payload+32 if size is None else size, 0, bits, 0)
+    start = record(0xa0000000) if header else b''
+    end = b'TAG' + bytes(125) if id3v1 else b''
+    return start + bytes(payload) + record(flags | (0x80000000 if header else 0)) + end
 
 
 class MP3(unittest.TestCase):
@@ -88,6 +98,59 @@ class MP3(unittest.TestCase):
         self.run_hook(mp.BLOCK if index else mp.OPEN, self.b, 1, 0)
         self.assertEqual(self.r(self.b + 36), 1)
         return self.r(self.b + 32)
+
+    def probe_footer(self, data, *, short_read=False, scan_id3=False):
+        """Run V3 module 73 from preparse entry through rewind and first read."""
+        length, seek, read = 0x0104ff00, 0x0104ff10, 0x0104ff20
+        self.w(0x010220f8, length | 1)
+        self.w(0x010220ec, seek | 1)
+        self.w(0x010220e8, read | 1)
+        pos, seeks, reads = 0, [], []
+
+        def file_service(cpu, addr, *_):
+            nonlocal pos
+            r0, r1 = cpu.reg_read(UC_ARM_REG_R0), cpu.reg_read(UC_ARM_REG_R1)
+            if addr == length:
+                return self.m.ret(len(data))
+            if addr == seek:
+                self.assertEqual(r1, 0)
+                self.assertLessEqual(r0, len(data))
+                pos = r0
+                seeks.append(pos)
+                return self.m.ret()
+            self.assertEqual(addr, read)
+            if len(reads) < 2:
+                self.assertEqual(r0, mp.INPUT)
+            self.assertLessEqual(r1, mp.CAPACITY)
+            reads.append(r1)
+            size = r1-1 if short_read and len(reads) == 1 else r1
+            chunk = data[pos:pos+size]
+            cpu.mem_write(r0, chunk)
+            pos += len(chunk)
+            self.m.ret(len(chunk))
+
+        hook = self.cpu.hook_add(UC_HOOK_CODE, file_service, begin=length, end=read)
+        target = 0x01004a4a if scan_id3 else 0x01004874
+        if scan_id3:
+            self.w(gl.MP3_ID3_BYTES, 0)
+            log = self.cpu.hook_add(UC_HOOK_CODE, lambda *_: self.m.ret(),
+                                    begin=0x0100099e, end=0x0100099e)
+        try:
+            self.cpu.reg_write(UC_ARM_REG_SP, native.RETURN)
+            self.cpu.emu_start(0x010047d9, target, count=50000)
+        finally:
+            self.cpu.hook_del(hook)
+            if scan_id3:
+                self.cpu.hook_del(log)
+        self.assertEqual(self.cpu.reg_read(UC_ARM_REG_PC), target)
+        self.assertEqual(seeks[:2], [max(0, len(data)-160), 0])
+        self.assertEqual(reads[:2], [160, 2048])
+        if scan_id3:
+            return self.r(mp.TRAILER_BYTES)
+        self.assertEqual(self.cpu.reg_read(UC_ARM_REG_R7), 0x010220ec)
+        self.assertEqual(self.cpu.mem_read(mp.INPUT, min(len(data), mp.CAPACITY)),
+                         data[:mp.CAPACITY])
+        return self.r(mp.TRAILER_BYTES)
 
     def test_installed_self_check(self):
         mp.verify(self.image, native)
@@ -234,6 +297,72 @@ class MP3(unittest.TestCase):
             self.w(self.b + 0x34, 65245 + extra)
             self.reply(0, tag(padding=576))
             self.assertEqual(self.r(mp.STATE), 155 if extra == 128 else 0)
+
+    def test_ape_trailers_with_and_without_id3v1(self):
+        for payload, header, id3 in ((0, False, False), (0, False, True),
+                                     (300067, True, True), (2097152, True, False)):
+            trailer = ape(payload, header=header, id3v1=id3)
+            with self.subTest(extra=len(trailer)):
+                data = bytes(65245) + trailer
+                self.assertEqual(self.probe_footer(data), len(trailer))
+                # Preserve the decoder's view of APE-only tags and seek offsets.
+                self.assertEqual(self.r(gl.MP3_ID3_BYTES+4), 0 if id3 else payload+32)
+                self.w(self.b+0x34, len(data))
+                self.reply(0, tag(b'Xing'))
+                self.assertEqual(self.r(mp.STATE+4), 1)
+                self.assertEqual(self.reply(1), 47)
+                self.w(mp.STATE+16, 154)
+                self.assertEqual(self.reply(155), 97)
+                # A file service reporting only the MPEG bytes plus ID3v2
+                # must never have the APE count subtracted a second time.
+                self.w(self.b+0x34, 65245)
+                self.reply(0, tag())
+                self.assertEqual(self.r(mp.STATE), 155)
+
+    def test_stacked_id3v2_headers_and_footer_resync(self):
+        def id3(version, length, footer=False):
+            size = bytes((length >> shift) & 127 for shift in (21, 14, 7, 0))
+            fields = bytes((version, 0, 16 if footer else 0)) + size
+            return b'ID3' + fields + bytes(length) + (b'3DI' + fields if footer else b'')
+        for leading, trailing in (
+                (id3(3, 100052) + id3(4, 150052), ape(300067, header=True, id3v1=True)),
+                (id3(4, 2000052, footer=True), b'')):
+            audio = tag(b'Xing').ljust(65200, b'\0')
+            data = leading + audio + trailing
+            self.assertEqual(self.probe_footer(data, scan_id3=True), len(trailing))
+            self.assertEqual(self.r(gl.MP3_ID3_BYTES), len(leading))
+            self.w(self.b+0x34, len(data))
+            self.reply(0, audio[:mp.CAPACITY])
+            self.assertEqual(self.r(mp.STATE), 155)
+            self.assertEqual(self.reply(1), 47)
+
+    def test_ape_preparse_clears_stale_sizes_and_rejects_false_matches(self):
+        ok = bytes(65245) + ape(1000, header=True, id3v1=True)
+        for trailer in (bytes(160), bytes(1152), ape(version=2001), ape(size=31),
+                        ape(size=0x1000021), ape(flags=0x20000000),
+                        ape(id3v1=True).replace(b'APETAGEX', b'APETAGEx'),
+                        ape(id3v1=True).replace(b'TAG\0', b'tag\0')):
+            with self.subTest(extra=len(trailer)):
+                self.assertEqual(self.probe_footer(ok), 1192)
+                data = bytes(65245) + trailer
+                self.assertEqual(self.probe_footer(data), 0)
+                self.w(self.b+0x34, len(data))
+                self.reply(0, tag())
+                self.assertEqual(self.r(mp.STATE), 0)
+        self.assertEqual(self.probe_footer(ok, short_read=True), 0)
+        self.assertEqual(self.probe_footer(bytes(80)), 0)
+
+    def test_tagged_stream_requires_exact_file_and_encoder_sizes(self):
+        data = bytes(65245) + ape(991, header=True, id3v1=True)
+        self.assertEqual(self.probe_footer(data), 1183)
+        for length, header in ((len(data)+1, tag()), (len(data)-1, tag()),
+                               (len(data), tag(encoder_size=65199)), (len(data), tag(frames=3)),
+                               (len(data), tag()[:-1] + b'\0'),
+                               (len(data), tag(size=0xffffffff)), (44, tag())):
+            self.w(self.b+0x34, length)
+            self.reply(0, header)
+            self.assertEqual(self.r(mp.STATE), 0)
+            self.assertEqual(self.reply(1), 1152)
 
     def test_trim_uses_validated_timing_with_gapless_off(self):
         for gapless in (False, True):

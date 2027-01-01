@@ -1,4 +1,4 @@
-/* SNOWYDAY 2.1.0, Windows x64 native ECHO NANO compiler.
+/* SNOWYDAY, Windows x64 native ECHO NANO compiler.
  * Inputs describe the user's choices, never executable bytes or patch offsets.
  * Only the host can publish the candidate after independent ARM verification. */
 #define WIN32_LEAN_AND_MEAN
@@ -231,7 +231,7 @@ uint8_t *sd_stock(const wchar_t *path){
  * the session's previous verified build available and this candidate hidden. */
 static void validate(const uint8_t *base,uint8_t *candidate,const SDProject *p,
                      const uint8_t *art,size_t len,const uint8_t *boot,size_t n,FILE *log){
-    fprintf(log,"SNOWYDAY CORE 2.1.0 / NATIVE CHECKS\nPASS: V3.0.0 base, image header, CRC and resource boundaries\n");
+    fprintf(log,"SNOWYDAY CORE " SD_VERSION " / NATIVE CHECKS\nPASS: V3.0.0 base, image header, CRC and resource boundaries\n");
     const char *error=sd_bounds_check(base,candidate,p,art,len,n,log);
     if(!error)error=sd_settings_check(base,candidate,p,log);
     if(!error)error=sd_verify_features(base,candidate,p,log);
@@ -306,7 +306,7 @@ int wmain(int argc, wchar_t **argv) {
         verify(image, size);
         free(image);
     } else if (argc == 2 && wcscmp(argv[1], L"--version") == 0) {
-        puts("snowyday-core 2.1.0 SDC2");
+        puts("snowyday-core " SD_VERSION " SDC2");
     } else {
         fail("Usage: snowyday-core serve | self-test | compile STOCK REQUEST YYYYMMDD | certify STOCK REQUEST YYYYMMDD | verify IMAGE | --version");
     }

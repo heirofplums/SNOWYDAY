@@ -17,6 +17,9 @@ class InstallerBrand(unittest.TestCase):
         info = json.loads((ROOT / 'electron/package.json').read_text(encoding='utf-8'))
         self.assertEqual(info['productName'], 'SNOWYDAY')
         self.assertEqual(info['version'], json.loads((ROOT / 'package.json').read_text())['version'])
+        launcher = (ROOT / 'Launch SNOWYDAY.vbs').read_text(encoding='utf-8')
+        self.assertIn(r'portable = root & "\dist\SNOWYDAY.Portable.' + info['version'] + '.exe"',
+                      launcher.splitlines())
         self.assertIn('!define STUDIO "SNOWYDAY"', SCRIPT.splitlines())
         self.assertIn('Name "${STUDIO}"', SCRIPT.splitlines())
         self.assertIn('"DisplayName" "${STUDIO}"', SCRIPT)

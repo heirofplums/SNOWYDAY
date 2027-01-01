@@ -16,10 +16,105 @@ INPUT, CAPACITY = 0x01046050, 2048
 REFILL, STUB, GUARD = 0x01002E08, 0x01003208, 0x01003238
 STATE = GLB + 0x38  # count, skip current packet, head, tail, last audio index
 SAMPLES, DELAY = 1152, 529
+FOOTER, FOOTER_END = 0x010047FC, 0x01004856
+TRAILER_BYTES = 0x01004AE0
+FOOTER_SIZE = 0x01004F4C
+
+
+def install_footer(patch):
+    """Inspect the existing V3 footer read for APE tags followed by ID3v1.
+
+    The stock parser already seeks to the end and rewinds for ID3v2.
+    Read 160 bytes instead of 32 into its 2 KiB input buffer. Preserve the
+    stock APE-only size at MP3_ID3_BYTES + 4 (used for seeking and duration).
+    Keep a separate total for the AP timing check in the old diagnostic,
+    always clearing it on a miss or short read, including chained opens.
+    """
+    before = ('203800213b68d9f800209847dff8c8a220212046daf80030d9f800209847'
+              '0822ae492046fdf745fa88b9217ad4f8090041ea0020b0f5fa6f09d8217b'
+              'd4f80d0041ea0021a1f12000b0f1807f00d90021a3484160a3a0fcf7a4f8')
+    # r0 is file size. r4, r7 and r9 hold the input, seek and handle pointers.
+    # The existing literal pool at 4ad4/4adc holds read and MP3_ID3_BYTES.
+    code = assemble(f"""
+        subs r0,#160
+        it lo
+        movlo r0,#0
+        movs r1,#0
+        ldr r3,[r7]
+        ldr.w r2,[r9]
+        blx r3
+        ldr.w r10,[pc,#0x2c4]
+        movs r1,#160
+        mov r0,r4
+        ldr.w r3,[r10]
+        ldr.w r2,[r9]
+        blx r3
+        cmp r0,#160
+        bne ape_none
+        ldr r0,[r4,#32]
+        lsls r0,#8
+        ldr r1,[pc,#0x2c4]
+        cmp r0,r1
+        ldr r1,[pc,#0x2b8]
+        itt eq
+        ldreq r0,[r4]
+        cmpeq r0,r1
+        ite eq
+        moveq r3,r4
+        addne.w r3,r4,#128
+        ldr r0,[r3]
+        cmp r0,r1
+        bne ape_none
+        ldr r0,[r3,#4]
+        ldr r1,[pc,#0x2a4]
+        cmp r0,r1
+        bne ape_none
+        b.n {FOOTER_SIZE:#x}
+    ape_none:
+        movs r1,#0
+        movs r2,#0
+    ape_done:
+        ldr r0,[pc,#0x28c]
+        str r1,[r0,#4]
+        adr r0,#0x28c
+        str r2,[r0]
+    """, FOOTER, FOOTER_END - FOOTER)
+    patch('mp3_footer', 73, FOOTER, before, code)
+    patch('mp3_footer_data', 73, TRAILER_BYTES, b'apetag = %d\n'.ljust(16, b'\0'),
+          bytes(4) + b'APETAGEX\0TAG')
+    # Retain the V3 version and size limits. APE sizes include the footer
+    # and exclude the optional 32-byte header (bit 31). Bit 29 marks a
+    # header, which cannot stand in for a footer. r2 counts all trailers.
+    before = rb'..\..\Common\Codec\Audio\Mp3\libMad\mp3_preparse.c'.ljust(52, b'\0')
+    code = assemble("""
+        ldr r0,[r3,#8]
+        cmp.w r0,#2000
+        bhi bad_ape
+        ldr r1,[r3,#12]
+        sub.w r0,r1,#32
+        cmp.w r0,#0x1000000
+        bhi bad_ape
+        ldr r0,[r3,#20]
+        mov r2,r1
+        cmp r0,#0
+        it mi
+        addmi r2,#32
+        lsls r0,#2
+        bmi bad_ape
+        cmp r4,r3
+        itt eq
+        addeq r2,#128
+        moveq r1,#0
+        b.n 0x100484e
+    bad_ape:
+        b.n 0x100484a
+    """, FOOTER_SIZE, len(before) - 4)
+    patch('mp3_footer_size', 73, FOOTER_SIZE - 4, before, b'MP3\0' + code)
 
 
 def install(patch, export):
     from build_controls_v8 import branch
+    install_footer(patch)
     # Publish a fully adjusted block before setting ready. No concurrent
     # reader sees a partially updated length or a moved pointer.
     patch('mp3_open', 33, OPEN, '01214162', branch(OPEN, export['Mp3Open'], 'bl'))
@@ -81,24 +176,24 @@ GL_Mp3Open:
  {LI('r1',G['CODEC'])}
  ldr r1,[r1]
  cmp r1,#0
- bne mp_open_done
+ bne mp_open_reject
  {LI('r2',GUARD)}
  strb r1,[r2]
  {LI('r1',G['PL'])}
  ldr r2,[r1,#0x44]
  cmp r2,#0
- bne mp_open_done
+ bne mp_open_reject
  ldrh r2,[r1,#0x1c]
  movw r3,#0x504d
  cmp r2,r3
- bne mp_open_done
+ bne mp_open_reject
  ldrb r2,[r1,#0x1e]
  cmp r2,#0x33
- bne mp_open_done
- {check_preference('r1','mp_open_done')}
+ bne mp_open_reject
+ {check_preference('r1','mp_open_reject')}
  ldr r1,[r5,#0x38]
  cmp r1,#0
- bne mp_open_done
+ bne mp_open_reject
  @ The open reply retains the old BBS position until GL_DoSwitch
  @ publishes the new track. The decoder cursor and INDEX are fresh.
  ldr r1,[r5]
@@ -106,50 +201,50 @@ GL_Mp3Open:
  {LI('r1',GLD)}
  ldr r1,[r1,#4]
  cmp r1,#{ST_SWITCH}
- bne mp_open_done
+ bne mp_open_reject
 mp_at_start:
  bl mp_valid_pcm
  cmp r0,#1
- bne mp_open_done
+ bne mp_open_reject
  {LI('r1',CURSOR)}
  ldr r2,[r1]
  cmp.w r2,#{SAMPLES}
- bne mp_open_done
+ bne mp_open_reject
  {LI('r1',INDEX)}
  ldr r2,[r1]
  cmp r2,#0
- bne mp_open_done
+ bne mp_open_reject
  {LI('r1',STREAM)}
  {LI('r6',INPUT)}
  ldr r2,[r1]
  cmp r2,r6
- bne mp_open_done
+ bne mp_open_reject
  ldr r2,[r1,#0x14]
  cmp r2,r6
- bne mp_open_done
+ bne mp_open_reject
  ldr r2,[r1,#4]
  subs r2,r2,r6
  cmp.w r2,#{CAPACITY}
- bne mp_open_done
+ bne mp_open_reject
  ldr r2,[r1,#0x18]
  subs r2,r2,r6
  cmp r2,#192
- blo mp_open_done
+ blo mp_open_reject
  movw r3,#1441
  cmp r2,r3
- bhi mp_open_done
+ bhi mp_open_reject
  @ MPEG-1 Layer III, no additional MPEG CRC, stereo 32/44.1/48 kHz.
  ldrh r0,[r6]
  movw r1,#0xfbff
  cmp r0,r1
- bne mp_open_done
+ bne mp_open_reject
  ldrb r0,[r6,#3]
  cmp r0,#0xc0
- bhs mp_open_done
+ bhs mp_open_reject
  ldrb r0,[r6,#2]
  ands r0,r0,#12
  cmp r0,#12
- beq mp_open_done
+ beq mp_open_reject
  movw r1,#44100
  cmp r0,#4
  it eq
@@ -159,7 +254,7 @@ mp_at_start:
  movweq r1,#32000
  ldr r2,[r5,#0x10]
  cmp r1,r2
- bne mp_open_done
+ bne mp_open_reject
  @ Require the full canonical layout with frames, bytes, TOC and quality.
  ldr r0,[r6,#36]
  {LI('r1',int.from_bytes(b'Xing','little'))}
@@ -167,7 +262,10 @@ mp_at_start:
  beq mp_tag
  {LI('r1',int.from_bytes(b'Info','little'))}
  cmp r0,r1
- bne mp_open_done
+ beq mp_tag
+mp_open_reject:
+ @ Share a short branch target to keep all three overlays in module 45.
+ b mp_open_done
 mp_tag:
  ldr r0,[r6,#40]
  cmp.w r0,#0xf000000
@@ -186,22 +284,38 @@ mp_tag:
  ldr r2,[r5,#0x34]
  subs r2,r2,r1
  blo mp_open_done
- @ The Info byte count excludes an optional trailing 128-byte ID3v1
- @ record. For that layout require the second CRC-covered length too.
+ @ Accept the declared MPEG size (including when the file service has
+ @ already excluded trailers), a single ID3v1 record, or the precise
+ @ APE + optional ID3v1 total measured by the decoder at open. Require
+ @ both CRC-covered MPEG byte counts to agree whenever extra data exists.
  subs r2,r2,r0
+ blo mp_open_done
  beq mp_size_ok
  cmp r2,#128
+ beq mp_extra
+ {LI('r1',TRAILER_BYTES)}
+ ldr r1,[r1]
+ cmp r2,r1
  bne mp_open_done
+mp_extra:
  ldr r1,[r6,#184]
  rev r1,r1
  cmp r1,r0
  bne mp_open_done
 mp_size_ok:
- @ Reject impossible frame counts for the declared byte count.
+ @ MPEG-1 Layer III audio frames range from 96 to 1441 bytes. The byte
+ @ count includes one extra metadata frame. Use a wide upper bound to
+ @ avoid wrapping on long files. r3 still holds 1441 from the stream check.
  movs r1,#96
- mul r1,r7,r1
+ muls r1,r7
  cmp r0,r1
  blo mp_open_done
+ adds r1,r7,#1
+ umull r1,r2,r1,r3
+ cbnz r2,mp_length_ok
+ cmp r0,r1
+ bhi mp_open_done
+mp_length_ok:
  ldr r0,[r6,#156]
  {LI('r1',int.from_bytes(b'LAME','little'))}
  cmp r0,r1

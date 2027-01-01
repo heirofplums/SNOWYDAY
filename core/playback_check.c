@@ -9,10 +9,11 @@ enum {
     STACK=0x03040000, TICKS=0x0300c170, MODE=0x0300c1fd, PL=0x0300c834,
     TRACK=0x0303d000, MS=0x030394e8, CODEC=0x03039c74, BBS=0x03039c00,
     SOURCE=0x03041000, TOGGLE=0x0303509c, BUF_A=0x0302309c, BUF_B=0x0302c09c,
-    PREF=0x0300c3eb, GLB=0x030890a0, GLD=0x03089100, GL_MAGIC=0x314c4721,
+    PREF=0x0300c3eb, GLB=0x03089140, GLD=GLB+0x60, GL_MAGIC=0x314c4721,
     PEND=0x03087c40, SHIM=0x03087c44, RESET=0x03087c4c, PREFETCH=0x03087c54,
-    FLAC_GATE=0x03087c5c, INFO=0x010529b0, RING=0x03089400, SEG=0x8d38,
-    RING_SIZE=0x15738, MP3_EXTRA=0xd800, MP3_SEG=0x6c00, GUARD=0x0302e49c,
+    FLAC_GATE=0x03087c5c, INFO=0x010529b0, RING=GLD+0x300, SEG=0x03092138-RING,
+    RING_SIZE=SEG+(0x0309fe00-0x03093390), MP3_EXTRA=0xd800, MP3_SEG=0x6c00, GUARD=0x0302e49c,
+    HEAD_BLOCKS=12,
     LOOP=0x03083774, CHECK_MSG=0x0306ba00, READ_DB=0x0306bccc, TAGS=0x03039708
 };
 #define LEN(a) (sizeof(a)/sizeof((a)[0]))
@@ -512,7 +513,8 @@ static int flac(VM *v) {
 }
 
 enum { MPEG_PCM=0x0103e1a0, CURSOR=0x010429f8, STREAM=0x01042a40, INDEX=0x01043bb4,
-       INPUT=0x01046050, FRAME_GUARD=0x01003238, STATE=GLB+0x38 };
+       INPUT=0x01046050, FRAME_GUARD=0x01003238, STATE=GLB+0x38,
+       MP3_TRAILER_BYTES=0x01004ae0 };
 static unsigned reply(VM *v, unsigned i) {
     w(v,INDEX,i); w(v,CURSOR,(i?i:1)*1152);
     w(v,BBS+28,MPEG_PCM); w(v,BBS+32,1152); w(v,BBS+36,0);
@@ -542,6 +544,13 @@ static int mp3(VM *v) {
     memset(pad+1,0,8);
     CHECK(r(v,data+4)==1053 && !r(v,FRAME_GUARD) && same(v,INPUT+1044,pad,10));
     CHECK(first+153*1152+reply(v,155)==176400);
+    /* APEv2 artwork plus ID3v1. Accept only the exact total from the
+     * decoder's footer scan, even if the timing tag itself has a valid CRC. */
+    w(v,BBS+52,65245+300259); w(v,MP3_TRAILER_BYTES,300258);
+    CHECK(reply(v,0)==1152 && !r(v,STATE) && !r(v,FRAME_GUARD));
+    w(v,MP3_TRAILER_BYTES,300259);
+    CHECK(reply(v,0)==1152 && r(v,STATE)==155 && reply(v,1)==47);
+    w(v,MP3_TRAILER_BYTES,0); w(v,BBS+52,65245);
     w(v,FRAME_GUARD,1); w(v,INPUT+36,0);
     CHECK(reply(v,0)==1152 && !r(v,STATE) && !r(v,FRAME_GUARD) &&
           reply(v,1)==1152 && r(v,BBS+28)==MPEG_PCM);
@@ -630,8 +639,8 @@ static int joins(VM *v) {
             block(v,i==2?NULL:blocks+i*1152); call(v,PREFETCH,0);
         }
         CHECK(r(v,GLB+8)==9232+8*marker && r(v,GLB+16)==marker);
-        w(v,GLB+12,8); w(v,GLB+16,0); block(v,blocks+2304); call(v,PREFETCH,0);
-        CHECK(r(v,GLB+8)==3*4616+8*marker && r(v,GLB+12)==7 && !r(v,BBS+36) && r(v,BBS+40)==1);
+        w(v,GLB+12,HEAD_BLOCKS+2); w(v,GLB+16,0); block(v,blocks+2304); call(v,PREFETCH,0);
+        CHECK(r(v,GLB+8)==3*4616+8*marker && r(v,GLB+12)==HEAD_BLOCKS+1 && !r(v,BBS+36) && r(v,BBS+40)==1);
         for (unsigned i=0;i<3;++i) {
             CHECK(refill(v)==1 && r(v,SOURCE-8)==(i==1?BUF_B:BUF_A) && output(v,blocks+i*1152));
         }

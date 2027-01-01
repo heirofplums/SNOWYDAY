@@ -7,21 +7,22 @@ GL_SLOT = 45
 GL_BASE = 0x03087C30
 # Reserve the space below the live display drivers for code, decoder
 # state, two playlist snapshots and the first common PCM segment.
-# The last state word is at +0x58. Keep the playlist and both PCM segments
-# at their original addresses while reserving space for the edge matcher.
-GLB, GLB_SZ = 0x030890A0, 0x60
+# Move the second segment down to the first 16-byte boundary after module
+# 62. The loader and header checks still leave 31 MP3 records plus EOF.
+GLB, GLB_SZ = 0x03089140, 0x60
 GLD = GLB + GLB_SZ
 RING1 = GLD + 0x300
 SEG1 = 0x03092138 - RING1
-RING2, SEG2 = 0x03093400, 0x0309FE00 - 0x03093400
+RING2 = 0x03093390
+SEG2 = 0x0309FE00 - RING2
 RSIZE = SEG1 + SEG2
 GL_FILE_OFF = 0xA59E00
 MAGIC = 0x314C4721
-ARM_MS, KICK_US = 2000, 20
+ARM_MS, KICK_US = 4000, 20
 TRIM_WINDOW_MS = 5500
 # pf_en is 0 for direct playback, 1 for a pending join, 2 for tail-only.
 # Larger values count down to 2 while staging the next track behind the old one.
-HEAD_BLOCKS = 6
+HEAD_BLOCKS = 12
 # Stereo MP3 payload per hardware buffer. Never expand beyond MP3_RESERVE.
 MP3_FRAMES = 1152
 MIN_REFILL = 384
@@ -30,7 +31,7 @@ PREFERENCE = 0x0300C190 + 0x25B
 SNAP_BASE, SNAP_LEN = 0x0300C818, 0x15C
 OFF = dict(magic=0, state=4, h2=8, size=0xC, pos=0x10, mode=0x14, rate=0x18, bps=0x1C, ch=0x20,
            drv=0x24, current=0x28, codec=0x2C, stalled=0x30, since=0x34,
-           pre=0x40, post=0x1A0)
+           next_codec=0x38, file_type=0x3C, pre=0x40, post=0x1A0)
 ST_IDLE, ST_ARMED, ST_SWITCH, ST_DISABLED, ST_DRAIN, ST_TAIL = range(6)
 
 F = dict(
@@ -40,12 +41,14 @@ F = dict(
     MBX_CMD=0x03071BAC, MBX_DAT=0x03071B80, FILE_CLOSEALL=0x03085FA8,
     LOOP_CONT=0x03083774, REFILL_CONT=0x030643EE, INIT_ORIG=0x03083386,
     REFILL=0x030643A2, SETVEC=0x0306AC4C, PENDSV_SET=0x0306AE1E, DelayUs=0x0306A9C8,
+    LOAD_BB=0x03071600, ZERO=0x03057A50, CODEC_CLOCK=0x030817E8,
+    RELEASE_CLOCK=0x0306B890,
 )
 G = dict(AO=0x0300C008, PLAYST=0x0300C03A, MS=0x030394E8, BBS=0x03039C00, INITBLK=0x03039C30,
          CODEC=0x03039C74, PL=0x0300C834, AB=0x03039694, DRIVE=0x0300C494, CURH=0x0300457C,
          FCLOSEP=0x03004574, FTAB=0x030789B8, W=0x0300428C, NAMEBUF=0x0300495C, META_BUF=0x03039578,
          TOGGLE=0x0303509C, BUF_A=0x0302309C, BUF_B=0x0302C09C, VT_PENDSV=0x03004038,
-         TICKS=0x0300C170)
+         TICKS=0x0300C170, FREADP=0x03004560, FSEEKP=0x03004564, BB_READY=0x030042e0)
 GLUE_WAV, GLUE_FLAC = 0x030862B1, 0x030862B9
 GLUE_MP3 = GLUE_WAV  # Both glue overlays enter at the same Thumb address.
 # Module 73 increments this word for each ID3v2 header and seeks to the sum.
@@ -110,9 +113,130 @@ def source(gapless=True, trim=False):
         beq ds_fail
         """
         chain = gapless_flac.source()
+    choose_codec = 'bne ta_restore'
+    check_header = check_position = load_codec = recheck = ''
     if gapless:
         import gapless_cue
         chain += '\n' + gapless_cue.source()
+        if trim:
+            recheck = f"""
+            ldr r0,[r4,#{o['next_codec']}]
+            cbz r0,gt_unchanged
+            {LI('r0',PREFERENCE)}
+            ldrb r0,[r0]
+            cmp r0,#1
+            beq gt_cancel
+        gt_unchanged:
+            """
+        # V3's SNIFF dispatches on the playing codec and always reports
+        # WAV for a WAV source. Inspect the candidate independently, without
+        # changing the live decoder until it has reached a confirmed EOF.
+        choose_codec = f"""
+        beq ta_match
+        {LI('r0',PREFERENCE)}
+        ldrb r0,[r0]
+        cmp r0,#1
+        beq ta_restore
+        ldr r0,[r6,#0x10]
+        cmp r0,#2
+        bne ta_restore
+        ldr r0,[r6,#0x9c]
+        cmp r0,#16
+        bne ta_restore
+        {LI('r0',G['CODEC'])}
+        ldr r0,[r0]
+        cmp r0,#3
+        beq ta_to_flac
+        cmp r0,#6
+        bne ta_restore
+        movs r2,#3
+        {LI('r1',int.from_bytes(b'WAV','little'))}
+        b ta_check_ext
+    ta_to_flac:
+        movs r2,#6
+        {LI('r1',int.from_bytes(b'FLA','little'))}
+    ta_check_ext:
+        ldr r0,[r7,#0x1c]
+        eors r0,r1
+        lsls r0,#8
+        bne ta_restore
+    ta_match:
+        str r2,[r4,#{o['next_codec']}]
+        """
+        check_header = f"""
+        ldr r2,[r4,#{o['next_codec']}]
+        cbz r2,ta_same_codec
+        mov r2,r0
+        mov r0,sp
+        movs r1,#12
+        {LI('r3',G['FREADP'])}
+        ldr r3,[r3]
+        blx r3
+        cmp r0,#12
+        bne ta_close_restore
+        ldr r0,[r4,#{o['next_codec']}]
+        cmp r0,#6
+        beq ta_flac_magic
+        ldr r0,[sp,#8]
+        {LI('r1',int.from_bytes(b'WAVE','little'))}
+        cmp r0,r1
+        bne ta_close_restore
+        {LI('r1',int.from_bytes(b'RIFF','little'))}
+        b ta_magic
+    ta_flac_magic:
+        {LI('r1',int.from_bytes(b'fLaC','little'))}
+    ta_magic:
+        ldr r0,[sp]
+        cmp r0,r1
+        bne ta_close_restore
+        ldr r2,[r4,#{o['h2']}]
+        movs r0,#0
+        movs r1,#0
+        {LI('r3',G['FSEEKP'])}
+        ldr r3,[r3]
+        blx r3
+        cbnz r0,ta_close_restore
+        b ta_nosniff
+    ta_same_codec:
+        """
+        check_position = f"""
+        ldr r0,[r4,#{o['next_codec']}]
+        cbz r0,ta_pos_ok
+        cbnz r1,ta_close_restore
+    ta_pos_ok:
+        """
+        # The two lossless decoders use the same output and PCM buffers.
+        # Replicate the V3 loader pairs only while GL_Park gates the mailbox.
+        # A timeout must never send OPEN to a non-responsive decoder.
+        load_codec = f"""
+        ldr r0,[r4,#{o['next_codec']}]
+        cbz r0,ds_same
+        {LI('r1',G['CODEC'])}
+        str r0,[r1]
+        str r0,[r4,#{o['codec']}]
+        cmp r0,#6
+        ite eq
+        moveq r0,#54
+        movne r0,#52
+        add.w r7,r0,#24
+        movs r1,#7
+        {C('OVL_LOAD')}
+        @ AudioStop releases only the active codec's clock. Request the
+        @ new one before releasing the old one, including on load failure.
+        {C('CODEC_CLOCK')}
+        cmp r7,#78
+        ite eq
+        moveq r0,#9
+        movne r0,#19
+        {C('RELEASE_CLOCK')}
+        mov r0,r7
+        {C('LOAD_BB')}
+        {LI('r0',G['BB_READY'])}
+        ldr r0,[r0]
+        cmp r0,#0
+        beq ds_fail
+    ds_same:
+        """
     import gapless_mp3
     chain += '\n' + gapless_mp3.source(trim)
     # Trim needs the same continuous PCM queue for supported stereo tracks.
@@ -146,7 +270,7 @@ gl_base:
 @ =====================================================================================
 GL_fclose:
  cmp r0, #8
- bhi gf_ret
+ bhs gf_ret
  {LI('r1', G['FCLOSEP'])}
  ldr r1, [r1]
  cmp r1, #0
@@ -300,6 +424,7 @@ gt_armed:
  bl GL_JoinDisabled
  cmp r0,#1
  beq gt_cancel
+ {recheck}
  {LI('r0', G['CURH'])}
  ldr r0,[r0]
  ldr r1,[r4,#{o['current']}]
@@ -416,22 +541,10 @@ gs_live:
 
  .ltorg
 GL_ExtSame:
- ldrb r0, [r7, #0x1c]
- ldrb r1, [r4, #{o['pre'] + 0x1c + 0x1c}]
- cmp r0, r1
- bne es_no
- ldrb r0, [r7, #0x1d]
- ldrb r1, [r4, #{o['pre'] + 0x1c + 0x1d}]
- cmp r0, r1
- bne es_no
- ldrb r0, [r7, #0x1e]
- ldrb r1, [r4, #{o['pre'] + 0x1c + 0x1e}]
- cmp r0, r1
- bne es_no
- movs r0, #1
- bx lr
-es_no:
- movs r0, #0
+ ldr r0,[r7,#0x1c]
+ ldr r1,[r4,#{o['pre'] + 0x1c + 0x1c}]
+ eors r0,r1
+ lsls r0,#8
  bx lr
 
 GL_SnapPre:
@@ -569,9 +682,9 @@ ta_step:
  ldr r0, [r7, #0x44]
  cmp r0, #0
  bne ta_restore
+ movs r2,#0
  bl GL_ExtSame
- cmp r0, #0
- beq ta_restore
+ {choose_codec}
  ldrb r0, [r7, #0x5c]
  ldrb r1, [r4, #{o['pre'] + 0x1c + 0x5c}]
  cmp r0, r1
@@ -596,6 +709,7 @@ ta_m8:
  bne ta_open
  movs r3, #2
 ta_open:
+ str r3,[r4,#{o['file_type']}]
  {LI('r0', G['NAMEBUF'])}
  str r0, [sp]
  add.w r0, r7, #0x14
@@ -604,7 +718,7 @@ ta_open:
  subs r2, r2, #1
  {C('FOPEN')}
  cmp r0, #8
- bhi ta_restore_drv
+ bhs ta_restore_drv
  {LI('r1',G['CURH'])}
  ldr r1,[r1]
  cmp r0,r1
@@ -614,14 +728,14 @@ ta_open:
  {LI('r1', G['CODEC'])}
  ldr r1, [r1]
  str r1,[r4,#{o['codec']}]
+ {check_header}
  cmp r1, #3
  beq ta_nosniff
  add.w r0, r7, #0x1c
  ldr r1, [r4, #{o['h2']}]
  {C('SNIFF')}
  bl GL_ExtSame
- cmp r0, #0
- beq ta_close_restore
+ bne ta_close_restore
 ta_nosniff:
  ldr r1, [r4, #{o['drv']}]
  strb r1, [r5]
@@ -632,6 +746,7 @@ ta_nosniff:
  ldr r1, [r2, #0x10]
  str r1, [r4, #{o['size']}]
  ldr r1, [r2, #0x20]
+ {check_position}
  str r1, [r4, #{o['pos']}]
  bl GL_RestorePre
  sub.w r1,r4,#{GLD-GLB}
@@ -684,6 +799,7 @@ GL_DoSwitch:
  {LI('r5', G['BBS'])}
  bl GL_Park
  {C('CLOSE_CODEC')}
+ {load_codec}
  ldr r0, [r6, #0x28]
  cbz r0, ds_init
  {LI('r1', MP3_ID3_BYTES)}
@@ -697,6 +813,7 @@ ds_init:
  str r0, [r7, #8]
  str r0, [r7, #0xc]
  str r0, [r7, #0x10]
+ str r0, [r7, #0x14]
  ldr r0, [r4, #{o['h2']}]
  strb r0, [r7]
  ldr r0, [r4, #{o['size']}]
@@ -756,9 +873,6 @@ ds_drain:
  movhi r0,#{HEAD_BLOCKS+2}
  movls r0,#0
  str r0,[r6,#0xc]
- movs r0, #0
- str r0, [r6, #0x10]            @ gate opened last
- {C('PENDSV_SET')}
  bl GL_Commit
  b ds_ret
 ds_fail:
@@ -793,17 +907,14 @@ GL_Commit:
  ldrb r0, [r7, #0x5c]
  {LI('r1', G['DRIVE'])}
  strb r0, [r1]
- ldrh.w r0, [r7, #0xf2]
- movs r2, #3
- cmp r0, #10
- bne cm_8
- movs r2, #1
- b cm_meta
-cm_8:
- cmp r0, #8
- bne cm_meta
- movs r2, #2
-cm_meta:
+ @ The new handle, playlist and drive are now committed. Let the refill
+ @ interrupt queue B while the foreground reads metadata and lyrics.
+ movs r0, #{ST_IDLE}
+ str r0, [r4, #{o['state']}]
+ str r0, [r4, #{o['stalled']}]
+ str r0, [r6, #0x10]
+ {C('PENDSV_SET')}
+ ldr r2,[r4,#{o['file_type']}]
  ldr r0, [r7, #0x34]
  ldr r1, [r7, #0x38]
  subs r1, r1, #1
@@ -836,9 +947,6 @@ cm_meta:
  {C('SendMsg')}
  movs r0, #0x39
  {C('SendMsg')}
- movs r0, #{ST_IDLE}
- str r0, [r4, #{o['state']}]
- str r0, [r4, #{o['stalled']}]
  add sp, #4
  pop {{r4, r5, r6, r7, pc}}
 
@@ -1272,24 +1380,8 @@ send_decode:
  .ltorg
 GL_BufReset:
  {LI('r0', GLB)}
- movs r1, #0
- str r1, [r0, #0x28]
- str r1, [r0, #0x0c]
- str r1, [r0, #0x10]
- str r1, [r0, #0x14]
- str r1, [r0, #0x18]
- str r1, [r0, #0x2c]
- str r1, [r0, #0x30]
- str r1, [r0, #0x34]
- str r1, [r0, #0x38]
- str r1, [r0, #0x3c]
- str r1, [r0, #0x48]
- str r1, [r0, #0x50]
- str r1, [r0, #0x58]
- str r1, [r0]
- str r1, [r0, #4]
- str r1, [r0, #8]
- bx lr
+ movs r1, #{GLB_SZ}
+ {J('ZERO')}
 
 {trim_source() if trim else ''}
  .ltorg

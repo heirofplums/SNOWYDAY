@@ -27,6 +27,7 @@ import screensaver
 from build_variant import DUAL_POWER_TEST, POWER_CONTROLS
 
 HERE = Path(__file__).resolve().parent
+VERSION = json.loads((ROOT / 'package.json').read_text(encoding='utf-8'))['version']
 WEB = HERE / 'web'
 DATA = Path(os.environ.get('SNOWYDAY_DATA_DIR', str(HERE / '.state')))
 OUTPUT = Path(os.environ.get('SNOWYDAY_OUTPUT_DIR', str(ROOT / 'firmware/generated')))
@@ -167,7 +168,7 @@ def build_job(job_id, project):
         env['PYTHONPATH'] = os.pathsep.join([str(ROOT / 'firmware/analysis/python-deps'), str(REPO)])
         run = subprocess.run([sys.executable, str(HERE / 'verify_candidate.py'), str(candidate_path), str(output / 'project.json')],
                              cwd=REPO, env=env, capture_output=True, text=True, timeout=180)
-        log = 'SNOWYDAY CORE 2.1.0 / C COMPILER\n' + run.stdout + run.stderr
+        log = f'SNOWYDAY CORE {VERSION} / C COMPILER\n' + run.stdout + run.stderr
         (output / 'TEST-RESULTS.txt').write_text(log, encoding='utf-8')
         if run.returncode:
             raise ValueError('Generated-image tests failed. No uploadable image was published.\n' + log[-3500:])
@@ -187,7 +188,7 @@ def build_job(job_id, project):
                         validation='Generated-image structural checks and selected native ARM behavior tests passed; hardware unverified.')
         from firmware import STOCK_HASH
         manifest.update(filename=filename, sourceSha256=STOCK_HASH, uacLocation=uac_v3.location(project),
-                        engine='snowyday-core 2.1.0', wideMenus=project.get('wideMenus', False),
+                        engine=f'snowyday-core {VERSION}', wideMenus=project.get('wideMenus', False),
                         gaplessPlayback=project['gaplessPlayback'], trimSilence=project['trimSilence'],
                         screensaver=project['screensaver'],
                         screensaverBrightness=project['screensaverBrightness'],

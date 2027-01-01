@@ -336,8 +336,8 @@ function renderInspector() {
    binding('Play order','Normal')+
    binding('Stereo formats','MP3 · FLAC · WAV')+
    binding('CUE tracks','Same audio file')+
-   '<p class="description">Both tracks must use the same format, sample rate and bit depth.</p>'+
-   '<p class="inspector-note">Experimental · MP3 files without timing data may still pause.</p>'+
+   '<p class="description">Match the sample rate and bit depth. You can mix WAV and FLAC in 16-bit stereo.</p>'+
+   '<p class="inspector-note">For MP3, both tracks must be MP3s with timing tags.</p>'+
   '</section>';
  if(['select','rocker','knob'].includes(selected))body=controlLayouts()+environmentControls();
  if(selected==='power'){
